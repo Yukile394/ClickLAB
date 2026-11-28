@@ -9,10 +9,11 @@ android {
 
     defaultConfig {
         applicationId = "com.clicklab.app"
-        minSdk = 23
+        // dispatchGesture (dokunma gönderme) Android 7.0 / API 24 gerektirir.
+        minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
     }
 
     // İmzalama bilgileri kaynak kodda YOK; ortam değişkenlerinden (GitHub Secrets) okunur.
