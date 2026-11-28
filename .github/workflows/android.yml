@@ -30,7 +30,8 @@ jobs:
 
       - name: Derleme hataları (özet)
         if: failure()
-        run: grep -E '^e: |error:|FAILURE|What went wrong' -A2 build.log | head -80
+        run: |
+          grep -E '^e: |error:|FAILURE|What went wrong' -A2 build.log | head -80
 
       - name: Debug APK yükle
         uses: actions/upload-artifact@v4
