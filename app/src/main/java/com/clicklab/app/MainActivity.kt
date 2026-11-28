@@ -321,7 +321,7 @@ class MainActivity : Activity() {
         tabs.addView(tabAllView, LinearLayout.LayoutParams(0, dp(44), 1f))
         root.addView(tabs, lp(12))
 
-        val adapter = object : BaseAdapter() {
+        val appAdapter = object : BaseAdapter() {
             override fun getCount() = shown.size
             override fun getItem(position: Int) = shown[position]
             override fun getItemId(position: Int) = position.toLong()
@@ -346,7 +346,7 @@ class MainActivity : Activity() {
         val list = ListView(this).apply {
             divider = ColorDrawable(Pal.PURPLE_SOFT)
             dividerHeight = 1
-            this.adapter = adapter
+            this.adapter = appAdapter
             setOnItemClickListener { _, _, position, _ ->
                 store.addGame(shown[position].pkg)
                 showMain()
@@ -359,7 +359,7 @@ class MainActivity : Activity() {
             tabAllView.background = if (!tabGames) rounded(Pal.PURPLE_DARK, 14) else null
             val q = query.trim().lowercase()
             shown = all.filter { (!tabGames || it.isGame) && (q.isEmpty() || it.label.lowercase().contains(q)) }
-            adapter.notifyDataSetChanged()
+            appAdapter.notifyDataSetChanged()
         }
         tabGamesView.setOnClickListener { tabGames = true; refresh() }
         tabAllView.setOnClickListener { tabGames = false; refresh() }

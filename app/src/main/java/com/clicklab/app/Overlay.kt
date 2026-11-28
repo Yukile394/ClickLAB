@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.WindowManager.LayoutParams as WLP
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -24,7 +25,6 @@ import android.widget.Toast
 import kotlin.math.hypot
 import kotlin.math.max
 
-private typealias WLP = WindowManager.LayoutParams
 
 /**
  * Oyunun üstündeki kontrol paneli + sürüklenebilir dokunma noktaları.
