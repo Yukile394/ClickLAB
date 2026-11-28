@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">ClickLab</string>
     <string name="service_label">ClickLab dokunma hizmeti</string>
-    <string name="service_description">Yalnızca ClickLab\'dan açtığın oyunda, senin yerleştirdiğin noktalara Başlat\'a bastıktan sonra dokunuş gönderir. Ekran görüntüsü veya içerik kaydetmez.</string>
+    <string name="service_description">Hangi uygulamanın önde olduğunu anlar ve yalnızca ClickLab\'dan açtığın oyunda, senin yerleştirdiğin noktalara Başlat\'a bastıktan sonra dokunuş gönderir. Ekran içeriğini okumaz veya kaydetmez.</string>
 </resources>
