@@ -24,7 +24,13 @@ jobs:
           gradle-version: 8.7
 
       - name: Debug APK derle
-        run: gradle assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --console=plain 2>&1 | tee build.log
+
+      - name: Derleme hataları (özet)
+        if: failure()
+        run: grep -E '^e: |error:|FAILURE|What went wrong' -A2 build.log | head -80
 
       - name: Debug APK yükle
         uses: actions/upload-artifact@v4
@@ -59,3 +65,4 @@ jobs:
         with:
           name: ClickLab-release-apk
           path: app/build/outputs/apk/release/*.apk
+          
