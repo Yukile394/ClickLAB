@@ -205,7 +205,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Oyun açılamadı. Yüklü mü?", Toast.LENGTH_SHORT).show()
             return
         }
-        ClickService.arm(pkg)
+        ClickService.armedPackage = pkg
         startActivity(intent)
     }
 
