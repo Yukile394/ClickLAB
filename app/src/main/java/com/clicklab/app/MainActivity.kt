@@ -213,7 +213,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Erişilebilirlik izni neden gerekli?")
             .setMessage(
-                "ClickLab, açtığın oyunun önde olduğunu anlamak için etkin uygulama bilgisine erişir. " +
+                "ClickLab, açtığın oyunun önde olduğunu anlamak için açık pencere ve uygulama bilgisine erişir; ekran içeriğini okumaz veya kaydetmez. " +
                     "Dokunuşları yalnızca Başlat'a bastıktan sonra, senin yerleştirdiğin noktalara gönderir. " +
                     "Ekran görüntüsü veya içerik kaydedilmez ve uygulamanın internet izni yoktur. " +
                     "Hizmeti istediğin zaman Android ayarlarından kapatabilirsin."

@@ -2,12 +2,17 @@ package com.clicklab.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 
 /**
- * Erişilebilirlik hizmeti: (1) ön plandaki paketi izler, (2) dokunuşları dispatchGesture ile gönderir.
- * Panel yalnızca ClickLab kartından açılan oyunda gösterilir.
+ * Erişilebilirlik hizmeti: (1) ön plandaki uygulama penceresini izler, (2) dokunuşları dispatchGesture ile gönderir.
+ * Panel yalnızca ClickLab kartından açılan oyunda gösterilir. Oturum, yalnızca en üstteki UYGULAMA penceresi
+ * başka bir uygulamaya geçerse kapanır; sistem/oyun asistanı gibi kayan pencereler oturumu bitirmez.
  */
 class ClickService : AccessibilityService() {
 
@@ -16,10 +21,17 @@ class ClickService : AccessibilityService() {
 
         /** MainActivity oyunu açmadan hemen önce işaretler. */
         @Volatile var armedPackage: String? = null
+
+        private const val CHECK_DELAY_MS = 250L
+        private const val GRACE_MS = 2000L
     }
 
+    private val handler = Handler(Looper.getMainLooper())
     private var overlay: Overlay? = null
     private var activePackage: String? = null
+    private var graceUntil = 0L
+
+    private val check = Runnable { recheck() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -27,28 +39,41 @@ class ClickService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) {
-            // ClickLab ana ekranı öne geldiyse oyun terk edilmiştir: oturumu kapat.
-            // (Kendi overlay pencerelerimizin olayları className ile ayrılır, yok sayılır.)
-            if (activePackage != null && event.className?.toString() == MainActivity::class.java.name) endSession()
-            return
-        }
+        if (event == null) return
+        val pkg = event.packageName?.toString()
 
-        if (pkg == "com.android.systemui") {
-            // Bildirim perdesi vb.: güvenlik için otomasyonu durdur, paneli koru.
-            overlay?.stopMacro()
-            return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (pkg == "com.android.systemui") {
+                // Bildirim perdesi vb.: güvenlik için otomasyonu durdur, paneli koru.
+                overlay?.stopMacro()
+                return
+            }
+            val armed = armedPackage
+            if (armed != null && pkg == armed) {
+                startSession(armed)
+                return
+            }
         }
-        if (isKeyboard(pkg)) return
-        if (pkg == activePackage) return
+        if (activePackage != null) scheduleCheck()
+    }
 
-        if (pkg == armedPackage) {
-            startSession(pkg)
-        } else if (activePackage != null) {
-            endSession()
-        }
+    private fun scheduleCheck() {
+        handler.removeCallbacks(check)
+        handler.postDelayed(check, CHECK_DELAY_MS)
+    }
+
+    private fun recheck() {
+        val active = activePackage ?: return
+        if (SystemClock.uptimeMillis() < graceUntil) { scheduleCheck(); return }
+        val top = topAppPackage() ?: return   // belirlenemezse oturumu koru
+        if (top != active && !isKeyboard(top)) endSession()
+    }
+
+    /** Ekrandaki aktif (yoksa en üstteki) UYGULAMA penceresinin paketi. Kayan sistem pencereleri sayılmaz. */
+    private fun topAppPackage(): String? {
+        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val w = apps.firstOrNull { it.isActive } ?: apps.firstOrNull() ?: return null
+        return w.root?.packageName?.toString()
     }
 
     private fun isKeyboard(pkg: String): Boolean {
@@ -60,10 +85,12 @@ class ClickService : AccessibilityService() {
         armedPackage = null
         overlay?.destroy()
         activePackage = pkg
+        graceUntil = SystemClock.uptimeMillis() + GRACE_MS
         overlay = Overlay(this, pkg, Store(this)) { endSession() }.also { it.show() }
     }
 
     private fun endSession() {
+        handler.removeCallbacks(check)
         overlay?.destroy()
         overlay = null
         activePackage = null
