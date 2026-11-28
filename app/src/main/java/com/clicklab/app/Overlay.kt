@@ -41,7 +41,7 @@ class Overlay(
     companion object {
         /** Yavaştan hızlıya (ms). + = daha hızlı. */
         val SPEEDS = intArrayOf(1000, 750, 500, 400, 300, 250, 200, 150, 100, 75, 50, 30, 20)
-        val HOLDS = intArrayOf(10, 20, 40, 60, 80, 100, 150, 200, 300, 500, 800, 1000)
+        val HOLDS = intArrayOf(1, 5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500, 800, 1000)
         const val MAX_POINTS = 30
         const val MAX_FAILURES = 5
     }
@@ -267,7 +267,8 @@ class Overlay(
         gear.setOnClickListener {
             settingsOpen = !settingsOpen
             settingsBox.visibility = if (settingsOpen) View.VISIBLE else View.GONE
-            panelRoot.post { clampPanel() }
+            fitPanel()
+            clampPanel()
         }
         close.setOnClickListener {
             if (running) toast("Önce durdur.") else onClose()
@@ -279,6 +280,7 @@ class Overlay(
         attachDrag(expanded, panelRoot, panelParams, null) { savePanel() }
 
         updateTexts()
+        fitPanel()
         return try {
             wm.addView(panelRoot, panelParams)
             panelRoot.post { clampPanel() }
@@ -303,9 +305,19 @@ class Overlay(
         panelParams.y = panelParams.y.coerceIn(0, max(0, screenH - dp(40)))
     }
 
+    /** Pencereyi içeriğin ölçülen boyutuna sabitler; WRAP_CONTENT pencere bazı durumlarda dar ölçülüp kesiliyordu. */
+    private fun fitPanel() {
+        val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        panelRoot.measure(spec, spec)
+        panelParams.width = panelRoot.measuredWidth
+        panelParams.height = panelRoot.measuredHeight
+    }
+
     private fun clampPanel() {
-        panelParams.x = panelParams.x.coerceIn(0, max(0, screenW - panelRoot.width))
-        panelParams.y = panelParams.y.coerceIn(0, max(0, screenH - panelRoot.height))
+        val w = if (panelParams.width > 0) panelParams.width else panelRoot.width
+        val h = if (panelParams.height > 0) panelParams.height else panelRoot.height
+        panelParams.x = panelParams.x.coerceIn(0, max(0, screenW - w))
+        panelParams.y = panelParams.y.coerceIn(0, max(0, screenH - h))
         safeUpdate(panelRoot, panelParams)
     }
 
@@ -318,7 +330,8 @@ class Overlay(
         minimized = value
         expanded.visibility = if (value) View.GONE else View.VISIBLE
         mini.visibility = if (value) View.VISIBLE else View.GONE
-        panelRoot.post { clampPanel() }
+        fitPanel()
+        clampPanel()
     }
 
     private fun updateTexts() {
@@ -498,25 +511,31 @@ class Overlay(
             override fun onCompleted(gestureDescription: GestureDescription?) = afterTap(myGen, true)
             override fun onCancelled(gestureDescription: GestureDescription?) = afterTap(myGen, false)
         }, null)
-        if (!accepted) handler.post { afterTap(myGen, false) }
+        if (!accepted) {
+            // Sistem gönderimi hiç kabul etmedi (hizmet kapalı vb.): art arda olursa dur.
+            failures++
+            if (failures >= MAX_FAILURES) {
+                stopMacro()
+                toast("Dokunma gönderilemedi, durduruldu.")
+                return
+            }
+            handler.postDelayed(tick, intervalMs.toLong())
+        }
     }
 
-    private fun afterTap(myGen: Int, ok: Boolean) {
+    /**
+     * completed=false: Android, kullanıcı ekrana gerçek parmakla dokunduğu için gönderilen dokunuşu iptal etti.
+     * Bu hata değildir: otomasyon durmaz, aynı nokta bir sonraki turda tekrar denenir.
+     */
+    private fun afterTap(myGen: Int, completed: Boolean) {
         if (!running || myGen != gen) return
-        if (ok) {
+        if (completed) {
             failures = 0
             idx++
             if (idx >= points.size) {
                 idx = 0
                 round++
                 if (repeat > 0 && round >= repeat) { stopMacro(); return }
-            }
-        } else {
-            failures++
-            if (failures >= MAX_FAILURES) {
-                stopMacro()
-                toast("Dokunma gönderilemedi, durduruldu.")
-                return
             }
         }
         handler.postDelayed(tick, intervalMs.toLong())
