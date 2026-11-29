@@ -118,8 +118,9 @@ class IconButton(ctx: Context, var icon: Icon, var fill: Int) : View(ctx) {
 }
 
 /** Ekrandaki sürüklenebilir numaralı yuvarlak dokunma noktası. */
-class PointView(ctx: Context, var number: Int) : View(ctx) {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 139, 92, 246) }
+class PointView(ctx: Context, var number: Int, private val accent: Boolean = false) : View(ctx) {
+    private val fillColor = if (accent) Color.argb(150, 34, 197, 94) else Color.argb(120, 139, 92, 246)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillColor }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.WHITE
@@ -130,15 +131,19 @@ class PointView(ctx: Context, var number: Int) : View(ctx) {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
+    var pressed = false
+        set(value) { field = value; invalidate() }
 
     override fun onDraw(c: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val r = min(width, height) / 2f - ring.strokeWidth
+        fill.color = if (pressed) Color.argb(200, 250, 204, 21) else fillColor
         c.drawCircle(cx, cy, r, fill)
         c.drawCircle(cx, cy, r, ring)
+        val text = if (accent) "F" else number.toString()
         label.textSize = min(width, height) * 0.36f
         val fm = label.fontMetrics
-        c.drawText(number.toString(), cx, cy - (fm.ascent + fm.descent) / 2f, label)
+        c.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, label)
     }
 }

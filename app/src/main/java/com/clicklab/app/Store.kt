@@ -60,4 +60,15 @@ class Store(context: Context) {
 
     fun setPanel(pkg: String, portrait: Boolean, fx: Float, fy: Float) =
         prefs.edit().putString("$pkg|panel|${orient(portrait)}", "$fx,$fy").apply()
+
+    /** Basılı-tut tetik düğmesinin konumu. */
+    fun trigger(pkg: String, portrait: Boolean): Pair<Float, Float>? {
+        val a = (prefs.getString("$pkg|trig|${orient(portrait)}", null) ?: return null).split(',')
+        val x = a.getOrNull(0)?.toFloatOrNull() ?: return null
+        val y = a.getOrNull(1)?.toFloatOrNull() ?: return null
+        return if (x.isFinite() && y.isFinite()) x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f) else null
+    }
+
+    fun setTrigger(pkg: String, portrait: Boolean, fx: Float, fy: Float) =
+        prefs.edit().putString("$pkg|trig|${orient(portrait)}", "$fx,$fy").apply()
 }

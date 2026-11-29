@@ -85,6 +85,10 @@ class Overlay(
 
     private val points = ArrayList<PointEntry>()
 
+    /** Basılı-tut tetik düğmesi: parmağın bastığı sürece otomasyon çalışır, kaldırınca durur.
+     * Senin dokunuşun gerçek kalır (hareket/vuruş serbest), biz sadece ayrı bir noktaya tıklarız. */
+    private var trigger: PointEntry? = null
+
     private lateinit var panelRoot: FrameLayout
     private lateinit var panelParams: WLP
     private lateinit var expanded: LinearLayout
@@ -115,6 +119,7 @@ class Overlay(
         screenH = size.second
         if (!buildPanel()) return
         loadPoints()
+        loadTrigger()
         dm.registerDisplayListener(displayListener, handler)
     }
 
@@ -125,6 +130,8 @@ class Overlay(
         try { dm.unregisterDisplayListener(displayListener) } catch (e: Exception) { }
         for (e in points) safeRemove(e.view)
         points.clear()
+        trigger?.let { safeRemove(it.view) }
+        trigger = null
         if (::panelRoot.isInitialized) safeRemove(panelRoot)
     }
 
@@ -146,6 +153,7 @@ class Overlay(
         screenW = size.first
         screenH = size.second
         loadPoints()
+        loadTrigger()
         placePanel()
         safeUpdate(panelRoot, panelParams)
         panelRoot.post { clampPanel() }
@@ -447,6 +455,84 @@ class Overlay(
         store.setPoints(pkg, portrait, points.map {
             ((it.params.x + pointSize / 2f) / screenW) to ((it.params.y + pointSize / 2f) / screenH)
         })
+    }
+
+    private fun loadTrigger() {
+        trigger?.let { safeRemove(it.view) }
+        trigger = null
+        val saved = store.trigger(pkg, portrait)
+        val tx: Int; val ty: Int
+        if (saved != null) {
+            tx = (saved.first * screenW - pointSize / 2f).toInt()
+            ty = (saved.second * screenH - pointSize / 2f).toInt()
+        } else {
+            // Varsayılan: panelin hemen altı, joystickten uzak üst bölge.
+            tx = dp(8)
+            ty = (screenH * 0.28f).toInt()
+        }
+        createTriggerAt(tx, ty)
+    }
+
+    private fun createTriggerAt(x: Int, y: Int) {
+        val v = PointView(svc, 0, accent = true)
+        val p = WLP(pointSize, pointSize, WLP.TYPE_ACCESSIBILITY_OVERLAY, pointFlags, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x.coerceIn(0, max(0, screenW - pointSize))
+            this.y = y.coerceIn(0, max(0, screenH - pointSize))
+            applyCutout(this)
+        }
+        try { wm.addView(v, p) } catch (e: Exception) { return }
+        val entry = PointEntry(v, p)
+        trigger = entry
+        attachTriggerTouch(v, p)
+    }
+
+    private fun saveTrigger() {
+        val e = trigger ?: return
+        if (screenW <= 0 || screenH <= 0) return
+        store.setTrigger(pkg, portrait,
+            (e.params.x + pointSize / 2f) / screenW, (e.params.y + pointSize / 2f) / screenH)
+    }
+
+    /** Basarsan otomasyon başlar (gerçek parmağın = makro tetikleyicisi), bırakınca durur.
+     * Sürüklersen (slop aşımı) tetikleme iptal olur, düğme taşınır — senin diğer dokunuşların
+     * (hareket, vuruş) her zaman gerçek ve bağımsız kalır, biz sadece bu düğmeye basılıyken
+     * ayrı bir noktaya sentetik tıklarız. */
+    private fun attachTriggerTouch(v: PointView, p: WLP) {
+        val slop = ViewConfiguration.get(svc).scaledTouchSlop
+        var downX = 0f; var downY = 0f
+        var startX = 0; var startY = 0
+        var moved = false
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY
+                    startX = p.x; startY = p.y
+                    moved = false
+                    v.pressed = true
+                    startMacro()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!moved && hypot(dx, dy) > slop) {
+                        moved = true
+                        v.pressed = false
+                        stopMacro()
+                    }
+                    if (moved) {
+                        p.x = (startX + dx).toInt().coerceIn(0, max(0, screenW - pointSize))
+                        p.y = (startY + dy).toInt().coerceIn(0, max(0, screenH - pointSize))
+                        safeUpdate(v, p)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.pressed = false
+                    if (moved) saveTrigger() else stopMacro()
+                }
+            }
+            true
+        }
     }
 
     private fun toggleHidden() = setHidden(!hidden)
