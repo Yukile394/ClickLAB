@@ -131,14 +131,14 @@ class PointView(ctx: Context, var number: Int, private val accent: Boolean = fal
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
-    var pressed = false
+    var firing = false
         set(value) { field = value; invalidate() }
 
     override fun onDraw(c: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val r = min(width, height) / 2f - ring.strokeWidth
-        fill.color = if (pressed) Color.argb(200, 250, 204, 21) else fillColor
+        fill.color = if (firing) Color.argb(200, 250, 204, 21) else fillColor
         c.drawCircle(cx, cy, r, fill)
         c.drawCircle(cx, cy, r, ring)
         val text = if (accent) "F" else number.toString()

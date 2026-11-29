@@ -509,7 +509,7 @@ class Overlay(
                     downX = e.rawX; downY = e.rawY
                     startX = p.x; startY = p.y
                     moved = false
-                    v.pressed = true
+                    v.firing = true
                     startMacro()
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -517,7 +517,7 @@ class Overlay(
                     val dy = e.rawY - downY
                     if (!moved && hypot(dx, dy) > slop) {
                         moved = true
-                        v.pressed = false
+                        v.firing = false
                         stopMacro()
                     }
                     if (moved) {
@@ -527,7 +527,7 @@ class Overlay(
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.pressed = false
+                    v.firing = false
                     if (moved) saveTrigger() else stopMacro()
                 }
             }
