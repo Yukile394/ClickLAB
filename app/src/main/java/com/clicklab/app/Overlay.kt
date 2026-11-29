@@ -44,6 +44,13 @@ class Overlay(
         val HOLDS = intArrayOf(1, 5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500, 800, 1000)
         const val MAX_POINTS = 30
         const val MAX_FAILURES = 5
+
+        /** Uzun "Basılı" süresini bölen parçalar: tek kesintisiz dokunuş yerine kısa darbeler.
+         * Darbeler arası GAP_MS'lik bırakma anı, gerçek parmak dokunuşunun (hareket/vuruş) aynı anda
+         * işlenebilmesi için gereken boşluğu açar. Tek uzun hold, dokunma kanalını tamamen kilitleyip
+         * oyunu/joystick'i donmuş gösteriyordu. */
+        const val PULSE_MS = 35L
+        const val PULSE_GAP_MS = 12L
     }
 
     private val wm = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -512,12 +519,24 @@ class Overlay(
         if (idx >= points.size) idx = 0
         val myGen = gen
         val c = centerOf(points[idx])
-        val path = Path().apply { moveTo(c.first, c.second) }
+        firePulse(myGen, c, holdMs.toLong().coerceAtLeast(1L))
+    }
+
+    /** holdMs'i PULSE_MS'lik parçalar halinde basar; parçalar arasında PULSE_GAP_MS boyunca
+     * dokunuşu tamamen bırakır, böylece gerçek parmak aynı anda geçebilir. */
+    private fun firePulse(myGen: Int, center: Pair<Float, Float>, remainingMs: Long) {
+        if (!running || myGen != gen) return
+        val dur = minOf(remainingMs, PULSE_MS)
+        val path = Path().apply { moveTo(center.first, center.second) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, holdMs.toLong().coerceAtLeast(1L)))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
             .build()
         val accepted = svc.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) = afterTap(myGen, true)
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                val left = remainingMs - dur
+                if (left > 0) handler.postDelayed({ firePulse(myGen, center, left) }, PULSE_GAP_MS)
+                else afterTap(myGen, true)
+            }
             override fun onCancelled(gestureDescription: GestureDescription?) = afterTap(myGen, false)
         }, null)
         if (!accepted) {
