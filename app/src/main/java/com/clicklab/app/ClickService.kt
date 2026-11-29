@@ -24,12 +24,16 @@ class ClickService : AccessibilityService() {
 
         private const val CHECK_DELAY_MS = 250L
         private const val GRACE_MS = 2000L
+        /** Pencere listesi tek seferlik yanlış okuma verebiliyor (özellikle makro hızlı dokunuş
+         * atarken); üst üste bu kadar kez aynı "değişti" sonucu görmeden oturumu kapatma. */
+        private const val MISMATCH_LIMIT = 4
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private var overlay: Overlay? = null
     private var activePackage: String? = null
     private var graceUntil = 0L
+    private var mismatchStreak = 0
 
     private val check = Runnable { recheck() }
 
@@ -65,8 +69,14 @@ class ClickService : AccessibilityService() {
     private fun recheck() {
         val active = activePackage ?: return
         if (SystemClock.uptimeMillis() < graceUntil) { scheduleCheck(); return }
-        val top = topAppPackage() ?: return   // belirlenemezse oturumu koru
-        if (top != active && !isKeyboard(top)) endSession()
+        val top = topAppPackage() ?: run { mismatchStreak = 0; scheduleCheck(); return }
+        if (top != active && !isKeyboard(top)) {
+            mismatchStreak++
+            if (mismatchStreak >= MISMATCH_LIMIT) { endSession(); return }
+            scheduleCheck()
+        } else {
+            mismatchStreak = 0
+        }
     }
 
     /** Ekrandaki aktif (yoksa en üstteki) UYGULAMA penceresinin paketi. Kayan sistem pencereleri sayılmaz. */
@@ -86,6 +96,7 @@ class ClickService : AccessibilityService() {
         overlay?.destroy()
         activePackage = pkg
         graceUntil = SystemClock.uptimeMillis() + GRACE_MS
+        mismatchStreak = 0
         overlay = Overlay(this, pkg, Store(this)) { endSession() }.also { it.show() }
     }
 
