@@ -485,6 +485,15 @@ class Overlay(
         failures = 0
         refreshRunUi()
         applyPointsState()
+        // Panel genişken oyunun joystick/vuruş alanının üstünde kalıp dokunuşları yutabiliyordu.
+        // Çalışırken otomatik küçült: sadece logo+play kalır, ekranda kapladığı alan en aza iner.
+        if (settingsOpen) {
+            settingsOpen = false
+            settingsBox.visibility = View.GONE
+            fitPanel()
+        }
+        if (!minimized) setMinimized(true)
+        clampPanel()
         handler.post(tick)
     }
 
