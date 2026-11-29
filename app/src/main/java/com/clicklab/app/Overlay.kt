@@ -10,6 +10,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
@@ -81,6 +82,9 @@ class Overlay(
     private var repeat = store.repeat(pkg)
     private var holdMs = store.hold(pkg)
 
+    private val bridge = ShellBridge()
+    private var lastBridgeAttempt = 0L
+
     private class PointEntry(val view: PointView, val params: WLP)
 
     private val points = ArrayList<PointEntry>()
@@ -121,6 +125,7 @@ class Overlay(
         loadPoints()
         loadTrigger()
         dm.registerDisplayListener(displayListener, handler)
+        maybeConnectBridge()
     }
 
     fun destroy() {
@@ -128,6 +133,7 @@ class Overlay(
         gen++
         handler.removeCallbacksAndMessages(null)
         try { dm.unregisterDisplayListener(displayListener) } catch (e: Exception) { }
+        bridge.close()
         for (e in points) safeRemove(e.view)
         points.clear()
         trigger?.let { safeRemove(it.view) }
@@ -599,13 +605,38 @@ class Overlay(
         applyPointsState()
     }
 
+    /** Bağlanmamışsa, çok sık denemeden (4sn'de bir) arka planda tekrar dener. */
+    private fun maybeConnectBridge() {
+        if (bridge.connected) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBridgeAttempt < 4000L) return
+        lastBridgeAttempt = now
+        Thread { bridge.connect() }.start()
+    }
+
     private fun doTap() {
         if (!running) return
         if (points.isEmpty()) { stopMacro(); return }
         if (idx >= points.size) idx = 0
         val myGen = gen
         val c = centerOf(points[idx])
-        firePulse(myGen, c, holdMs.toLong().coerceAtLeast(1L))
+        val dur = holdMs.toLong().coerceAtLeast(1L)
+
+        if (bridge.connected) {
+            // Termux köprüsü: tek "adb shell input swipe" komutu holdMs boyunca basılı tutar.
+            // Gerçek shell kimliğiyle gittiği için oyun modu/anti-bot bunu bastıramıyor.
+            val x = c.first.toInt(); val y = c.second.toInt()
+            Thread {
+                val ok = bridge.hold(x, y, dur)
+                handler.post {
+                    if (ok) handler.postDelayed({ afterTap(myGen, true) }, dur)
+                    else firePulse(myGen, c, dur) // köprü o an koptu: eski yola düş
+                }
+            }.start()
+            return
+        }
+        maybeConnectBridge()
+        firePulse(myGen, c, dur)
     }
 
     /** holdMs'i PULSE_MS'lik parçalar halinde basar; parçalar arasında PULSE_GAP_MS boyunca
