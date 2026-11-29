@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Normal izin yok. Dokunma için tek gereken: Erişilebilirlik hizmeti (kullanıcı elle açar). -->
+    <!-- Dokunma için: Erişilebilirlik hizmeti (kullanıcı elle açar). -->
+    <!-- INTERNET: sadece 127.0.0.1 üzerinden Termux köprüsüne (clicklab_bridge.py) bağlanmak için;
+         hiçbir dış sunucuya veri gitmiyor. Köprü yoksa sessizce atlanır, Erişilebilirlik ile çalışmaya devam eder. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Android 11+ : yüklü oyunları listelemek için (QUERY_ALL_PACKAGES gerekmez). -->
     <queries>
