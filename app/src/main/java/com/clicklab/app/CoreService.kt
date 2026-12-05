@@ -409,20 +409,6 @@ class CoreService : Service() {
         return false
     }
 
-    private class PairingLostException : Exception("Eşleme geçersiz oldu. 3. adımdan ClickLab'ı yeniden eşle.")
-
-    private fun isPairingRequired(t: Throwable?): Boolean {
-        var c: Throwable? = t
-        var depth = 0
-        while (c != null && depth < 6) {
-            if (c.javaClass.simpleName.contains("PairingRequired", true)) return true
-            if (c.message?.contains("pairing is required", true) == true) return true
-            c = c.cause
-            depth++
-        }
-        return false
-    }
-
     /** ADB (veya Shizuku) ile InputServer'ı başlatır. Bloklar: arka plan thread'inde çağır. */
     private fun activate(viaShizuku: Boolean) {
         Hub.status = "ClickLab başlatılıyor…"
