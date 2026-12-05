@@ -238,13 +238,13 @@ class GameSession(
 
     // ---------- halka / tetik görünümü ----------
 
-    private inner class El(val isRing: Boolean, val id: Int) : View(svc) {
+    private inner class El(val isRing: Boolean, val elId: Int) : View(svc) {
         var rPx = 0f
         var title = ""
         var sub = ""
         var below = ""
         var badge = 0
-        var selected = false
+        var isSel = false
         var firing = false
         var faint = false
         var edit = false
@@ -274,8 +274,8 @@ class GameSession(
             val a = if (edit) 255 else 150
             fill.color = Color.argb(if (firing) 150 else if (edit) 70 else 38, 139, 92, 246)
             c.drawCircle(cx, cy, rPx, fill)
-            line.color = if (selected) Pal.ACCENT_HI else Color.argb(a, 139, 92, 246)
-            line.strokeWidth = dp(if (selected) 4 else 3).toFloat()
+            line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 139, 92, 246)
+            line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
             line.pathEffect = null
             c.drawCircle(cx, cy, rPx, line)
 
@@ -391,7 +391,7 @@ class GameSession(
 
         private fun playTouch(e: MotionEvent): Boolean {
             if (!isRing) return false
-            val m = km.macroById(id) ?: return false
+            val m = km.macroById(elId) ?: return false
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     firing = true
@@ -408,18 +408,18 @@ class GameSession(
         }
     }
 
-    private fun elKey(e: El): String = (if (e.isRing) "m" else "t") + e.id
+    private fun elKey(e: El): String = (if (e.isRing) "m" else "t") + e.elId
 
     private fun refreshEl(e: El) {
         e.edit = editing
         e.faint = elementsHidden && !editing
-        e.selected = editing && elKey(e) == selectedKey
+        e.isSel = editing && elKey(e) == selectedKey
         if (e.isRing) {
-            val m = km.macroById(e.id) ?: return
+            val m = km.macroById(e.elId) ?: return
             e.title = "MAKRO ${m.id}"
             e.below = MMode.label(m.mode)
         } else {
-            val t = km.tetikById(e.id) ?: return
+            val t = km.tetikById(e.elId) ?: return
             e.title = t.id.toString()
             e.sub = TMode.label(t.mode)
             e.below = "${t.cps} CPS"
@@ -464,9 +464,9 @@ class GameSession(
         val fy = (e.centerY() / screenH).coerceIn(0f, 1f)
         val fr = e.rPx / base
         if (e.isRing) {
-            km.macroById(e.id)?.let { it.x = fx; it.y = fy; it.r = fr }
+            km.macroById(e.elId)?.let { it.x = fx; it.y = fy; it.r = fr }
         } else {
-            km.tetikById(e.id)?.let { it.x = fx; it.y = fy; it.r = fr }
+            km.tetikById(e.elId)?.let { it.x = fx; it.y = fy; it.r = fr }
         }
     }
 
@@ -477,10 +477,10 @@ class GameSession(
         refreshEls()
         val left = e.centerX() > screenW / 2f
         if (e.isRing) {
-            val m = km.macroById(e.id) ?: return
+            val m = km.macroById(e.elId) ?: return
             showMacroSettings(m, left)
         } else {
-            val t = km.tetikById(e.id) ?: return
+            val t = km.tetikById(e.elId) ?: return
             showTetik(t, left)
         }
     }
