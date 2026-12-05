@@ -7,6 +7,9 @@ import android.view.InputEvent;
 import android.view.MotionEvent;
 
 import java.io.BufferedReader;
+import java.io.FileOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -98,6 +101,162 @@ public final class InputServer {
         }
     }
 
+    // ---------- evdev: gerçek dokunmatik cihaz üzerinden enjeksiyon ----------
+    // Android 13 ve eskisinde, gerçek parmak ekrandayken (joystick) başka bir cihazdan gelen dokunuşlar
+    // sistem tarafından düşürülür. Bu yüzden dokunuşlar doğrudan dokunmatik panelin /dev/input düğümüne,
+    // boş bir multi-touch slotuyla yazılır; sistem bunu ek bir parmak olarak görür.
+
+    private static final Object EV_LOCK = new Object();
+    private static final HashMap<String, Integer> EVS = new HashMap<String, Integer>();
+    private static FileOutputStream evOut;
+    private static boolean evReady = false;
+    private static String evPath = "";
+    private static int evMaxX = 0, evMaxY = 0, evMaxSlot = -1, evMaxPress = 0, evMaxMajor = 0;
+    private static int evTrack = 0;
+    private static volatile int injMode = 0; // 0 otomatik, 1 sistem, 2 dokunmatik
+    private static volatile int scrRot = 0, scrW = 0, scrH = 0;
+
+    private static final class EvCand {
+        String path;
+        int x = -1, y = -1, slot = -1, press = 0, major = 0;
+        boolean direct;
+    }
+
+    private static void initEvdev() {
+        try {
+            Process pr = Runtime.getRuntime().exec(new String[]{"getevent", "-pl"});
+            BufferedReader br = new BufferedReader(new InputStreamReader(pr.getInputStream()));
+            ArrayList<EvCand> list = new ArrayList<EvCand>();
+            EvCand cur = null;
+            Pattern abs = Pattern.compile("(ABS_MT_[A-Z_]+|\\b[0-9a-fA-F]{4}\\b)\\s*:\\s*value\\s+-?\\d+,\\s*min\\s+-?\\d+,\\s*max\\s+(-?\\d+)");
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("add device")) {
+                    cur = new EvCand();
+                    int i = line.indexOf(':');
+                    cur.path = i >= 0 ? line.substring(i + 1).trim() : "";
+                    list.add(cur);
+                } else if (cur != null) {
+                    if (line.contains("INPUT_PROP_DIRECT")) cur.direct = true;
+                    Matcher m = abs.matcher(line);
+                    if (m.find()) {
+                        String n = m.group(1).toUpperCase();
+                        int mx = Integer.parseInt(m.group(2));
+                        if (n.equals("ABS_MT_SLOT") || n.equals("002F")) cur.slot = mx;
+                        else if (n.equals("ABS_MT_POSITION_X") || n.equals("0035")) cur.x = mx;
+                        else if (n.equals("ABS_MT_POSITION_Y") || n.equals("0036")) cur.y = mx;
+                        else if (n.equals("ABS_MT_PRESSURE") || n.equals("003A")) cur.press = mx;
+                        else if (n.equals("ABS_MT_TOUCH_MAJOR") || n.equals("0030")) cur.major = mx;
+                    }
+                }
+            }
+            try { pr.destroy(); } catch (Throwable ignored) { }
+            EvCand best = null;
+            for (EvCand c : list) {
+                if (c.path == null || c.path.length() == 0 || c.x <= 0 || c.y <= 0 || c.slot < 2) continue;
+                if (best == null || (c.direct && !best.direct) ||
+                        (c.direct == best.direct && (long) c.x * c.y > (long) best.x * best.y)) best = c;
+            }
+            if (best == null) { evPath = "yok"; return; }
+            evOut = new FileOutputStream(best.path);
+            evPath = best.path;
+            evMaxX = best.x;
+            evMaxY = best.y;
+            evMaxSlot = best.slot;
+            evMaxPress = best.press;
+            evMaxMajor = best.major;
+            evReady = true;
+        } catch (Throwable t) {
+            evReady = false;
+            evPath = "hata:" + t.getClass().getSimpleName();
+        }
+    }
+
+    private static boolean useEv() {
+        if (injMode == 1 || !evReady || scrW <= 0 || scrH <= 0) return false;
+        if (injMode == 2) return true;
+        return android.os.Build.VERSION.SDK_INT <= 33;
+    }
+
+    private static int[] rawXY(float x, float y) {
+        float w = scrW, h = scrH;
+        int rot = scrRot;
+        float nw = (rot == 1 || rot == 3) ? h : w;
+        float nh = (rot == 1 || rot == 3) ? w : h;
+        float nx, ny;
+        switch (rot) {
+            case 1: nx = nw - y; ny = x; break;
+            case 2: nx = nw - x; ny = nh - y; break;
+            case 3: nx = y; ny = nh - x; break;
+            default: nx = x; ny = y; break;
+        }
+        int rx = Math.round(nx / nw * evMaxX);
+        int ry = Math.round(ny / nh * evMaxY);
+        rx = Math.max(0, Math.min(evMaxX, rx));
+        ry = Math.max(0, Math.min(evMaxY, ry));
+        return new int[]{rx, ry};
+    }
+
+    /** triples: (type, code, value) üçlüleri; tek write ile yazılır. */
+    private static void evWrite(int[] tcv, int n) throws java.io.IOException {
+        boolean is64 = android.os.Process.is64Bit();
+        int sz = is64 ? 24 : 16;
+        ByteBuffer bb = ByteBuffer.allocate(n * sz).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < n; i++) {
+            if (is64) { bb.putLong(0L); bb.putLong(0L); } else { bb.putInt(0); bb.putInt(0); }
+            bb.putShort((short) tcv[i * 3]);
+            bb.putShort((short) tcv[i * 3 + 1]);
+            bb.putInt(tcv[i * 3 + 2]);
+        }
+        evOut.write(bb.array());
+        evOut.flush();
+    }
+
+    private static void evDown(String key, float x, float y) {
+        synchronized (EV_LOCK) {
+            if (EVS.containsKey(key)) return;
+            int slot = -1;
+            for (int i = 0; i < 4; i++) {
+                int cand = evMaxSlot - i;
+                if (cand < 1) break;
+                if (!EVS.containsValue(cand)) { slot = cand; break; }
+            }
+            if (slot < 0) return;
+            EVS.put(key, slot);
+            evTrack = (evTrack + 1) % 5000;
+            int[] r = rawXY(x, y);
+            int[] a = new int[24];
+            int n = 0;
+            a[n++] = 3; a[n++] = 0x2f; a[n++] = slot;
+            a[n++] = 3; a[n++] = 0x39; a[n++] = 50000 + evTrack;
+            a[n++] = 3; a[n++] = 0x35; a[n++] = r[0];
+            a[n++] = 3; a[n++] = 0x36; a[n++] = r[1];
+            if (evMaxPress > 0) { a[n++] = 3; a[n++] = 0x3a; a[n++] = Math.max(1, evMaxPress / 3); }
+            if (evMaxMajor > 0) { a[n++] = 3; a[n++] = 0x30; a[n++] = Math.max(1, evMaxMajor / 3); }
+            a[n++] = 0; a[n++] = 0; a[n++] = 0;
+            try { evWrite(a, n / 3); okCount++; } catch (Throwable e) { lastErr = "ev: " + e; failCount++; EVS.remove(key); }
+        }
+    }
+
+    private static void evMove(String key, float x, float y) {
+        synchronized (EV_LOCK) {
+            Integer slot = EVS.get(key);
+            if (slot == null) return;
+            int[] r = rawXY(x, y);
+            int[] a = {3, 0x2f, slot, 3, 0x35, r[0], 3, 0x36, r[1], 0, 0, 0};
+            try { evWrite(a, 4); } catch (Throwable e) { lastErr = "ev: " + e; }
+        }
+    }
+
+    private static void evUp(String key) {
+        synchronized (EV_LOCK) {
+            Integer slot = EVS.remove(key);
+            if (slot == null) return;
+            int[] a = {3, 0x2f, slot, 3, 0x39, -1, 0, 0, 0};
+            try { evWrite(a, 3); } catch (Throwable e) { lastErr = "ev: " + e; }
+        }
+    }
+
     private static void sleepNanos(long n) {
         try {
             Thread.sleep(n / 1000000L, (int) (n % 1000000L));
@@ -115,6 +274,7 @@ public final class InputServer {
             final int port = Integer.parseInt(args[0]);
             final String token = args[1];
             initInjector();
+            initEvdev();
             if (INJS.isEmpty()) System.err.println("Enjeksiyon yolu yok: " + lastErr);
             ServerSocket ss = null;
             Throwable bindErr = null;
@@ -200,6 +360,12 @@ public final class InputServer {
                         move(p[1], Float.parseFloat(p[2]), Float.parseFloat(p[3]));
                     } else if (c.equals("UP") && p.length >= 2) {
                         up(p[1]);
+                    } else if (c.equals("SCR") && p.length >= 4) {
+                        scrRot = Integer.parseInt(p[1]);
+                        scrW = Integer.parseInt(p[2]);
+                        scrH = Integer.parseInt(p[3]);
+                    } else if (c.equals("MODE") && p.length >= 2) {
+                        injMode = Integer.parseInt(p[1]);
                     } else if (c.equals("DIAG")) {
                         reply(out, diag());
                     } else if (c.equals("STOPALL")) {
@@ -266,6 +432,11 @@ public final class InputServer {
             for (Ptr p : PTRS) held.add(p.key);
         }
         for (String k : held) up(k);
+        ArrayList<String> evHeld;
+        synchronized (EV_LOCK) {
+            evHeld = new ArrayList<String>(EVS.keySet());
+        }
+        for (String k : evHeld) evUp(k);
     }
 
     // ---------- enjeksiyon ----------
@@ -285,6 +456,7 @@ public final class InputServer {
     }
 
     static void down(String key, float x, float y) {
+        if (useEv()) { evDown(key, x, y); return; }
         synchronized (LOCK) {
             for (Ptr p : PTRS) if (p.key.equals(key)) return;
             Ptr np = new Ptr();
@@ -308,6 +480,7 @@ public final class InputServer {
     }
 
     static void move(String key, float x, float y) {
+        if (useEv()) { evMove(key, x, y); return; }
         synchronized (LOCK) {
             for (Ptr p : PTRS) {
                 if (p.key.equals(key)) {
@@ -321,6 +494,9 @@ public final class InputServer {
     }
 
     static void up(String key) {
+        synchronized (EV_LOCK) {
+            if (EVS.containsKey(key)) { evUp(key); return; }
+        }
         synchronized (LOCK) {
             int idx = -1;
             for (int i = 0; i < PTRS.size(); i++) {
@@ -386,7 +562,7 @@ public final class InputServer {
 
     /** Hiçbir enjeksiyon yolu çalışmıyorsa "input" komutuna düşülür. */
     private static boolean useShell() {
-        return okCount == 0 && failCount >= 2;
+        return !useEv() && okCount == 0 && failCount >= 2;
     }
 
     private static void shellTap(final float x, final float y) {
@@ -410,6 +586,9 @@ public final class InputServer {
         StringBuilder sb = new StringBuilder("DIAG v").append(VERSION).append(" yol=");
         for (Inj j : INJS) sb.append(j.name).append('/').append(j.arity).append(' ');
         sb.append("ok=").append(okCount).append(" hata=").append(failCount).append(" kabuk=").append(useShell());
+        sb.append(" ev=").append(evReady ? evPath : "kapali:" + evPath);
+        sb.append(" mod=").append(injMode).append(" ekran=").append(scrRot).append('/').append(scrW).append('x').append(scrH);
+        sb.append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append(" kullanim=").append(useEv() ? "evdev" : "sistem");
         sb.append(" son=").append(lastErr.replace('\n', ' '));
         return sb.toString();
     }
