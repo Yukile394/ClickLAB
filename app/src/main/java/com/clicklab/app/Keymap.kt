@@ -175,6 +175,20 @@ class Keymap {
             t.x = t.x.coerceIn(0f, 1f); t.y = t.y.coerceIn(0f, 1f); t.r = t.r.coerceIn(0.04f, 0.3f)
             if (t.macro != -1 && macroById(t.macro) == null) t.macro = -1
         }
+        // Halkasız tetik hiçbir zaman çalışmaz: bağlı makro yoksa bir halka (makro) oluştur/bağla.
+        if (tetiks.any { it.macro == -1 }) {
+            var ringMacro = macros.firstOrNull { it.hasRing }
+            if (ringMacro == null) {
+                if (macros.size < MAX_MACRO) {
+                    ringMacro = Macro(nextMacroId(), "Makro 1", MMode.HOLD, true, 0.16f, 0.55f, 0.1f)
+                    macros.add(ringMacro)
+                } else {
+                    ringMacro = macros.first()
+                    ringMacro.hasRing = true
+                }
+            }
+            for (t in tetiks) if (t.macro == -1) t.macro = ringMacro.id
+        }
     }
 
     fun toJson(): String {
