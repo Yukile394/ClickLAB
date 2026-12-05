@@ -3,21 +3,6 @@ package com.clicklab.app
 import android.content.Context
 import android.os.Build
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
-import sun.security.x509.AlgorithmId
-import sun.security.x509.CertificateAlgorithmId
-import sun.security.x509.CertificateExtensions
-import sun.security.x509.CertificateIssuerName
-import sun.security.x509.CertificateSerialNumber
-import sun.security.x509.CertificateSubjectName
-import sun.security.x509.CertificateValidity
-import sun.security.x509.CertificateVersion
-import sun.security.x509.CertificateX509Key
-import sun.security.x509.KeyIdentifier
-import sun.security.x509.PrivateKeyUsageExtension
-import sun.security.x509.SubjectKeyIdentifierExtension
-import sun.security.x509.X500Name
-import sun.security.x509.X509CertImpl
-import sun.security.x509.X509CertInfo
 import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.File
@@ -29,7 +14,12 @@ import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
+import java.math.BigInteger
 import java.util.Random
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 
 /**
  * Telefonun kendi kablosuz hata ayıklama (adbd) hizmetine bağlanan istemci.
@@ -65,22 +55,11 @@ class AdbConn private constructor(private val dir: File) : AbsAdbConnectionManag
             val algo = "SHA512withRSA"
             val notBefore = Date()
             val notAfter = Date(System.currentTimeMillis() + 10L * 365L * 86400000L)
-            val ext = CertificateExtensions()
-            ext.set("SubjectKeyIdentifier", SubjectKeyIdentifierExtension(KeyIdentifier(pub).identifier))
             val name = X500Name("CN=ClickLab")
-            ext.set("PrivateKeyUsage", PrivateKeyUsageExtension(notBefore, notAfter))
-            val validity = CertificateValidity(notBefore, notAfter)
-            val info = X509CertInfo()
-            info.set("version", CertificateVersion(2))
-            info.set("serialNumber", CertificateSerialNumber(Random().nextInt() and Int.MAX_VALUE))
-            info.set("algorithmID", CertificateAlgorithmId(AlgorithmId.get(algo)))
-            info.set("subject", CertificateSubjectName(name))
-            info.set("key", CertificateX509Key(pub))
-            info.set("validity", validity)
-            info.set("issuer", CertificateIssuerName(name))
-            info.set("extensions", ext)
-            val impl = X509CertImpl(info)
-            impl.sign(priv, algo)
+            val serial = BigInteger.valueOf((Random().nextInt() and Int.MAX_VALUE).toLong())
+            val signer = JcaContentSignerBuilder(algo).build(priv)
+            val holder = JcaX509v3CertificateBuilder(name, serial, notBefore, notAfter, name, pub).build(signer)
+            val impl = JcaX509CertificateConverter().getCertificate(holder)
             loadedKey = priv
             loadedCert = impl
             try {
