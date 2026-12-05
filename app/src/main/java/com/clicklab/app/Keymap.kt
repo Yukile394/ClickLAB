@@ -78,7 +78,11 @@ class Tetik(
     var x: Float,
     var y: Float,
     var r: Float,
-    var macro: Int
+    var macro: Int,
+    // Kendi halkası (macro == -1 iken): oyunda basılacak bölge. Referans uygulamadaki gibi her tetik = halka + dokunma noktası.
+    var rx: Float = -1f,
+    var ry: Float = -1f,
+    var rr: Float = 0.1f
 )
 
 class Macro(
@@ -121,7 +125,9 @@ class Keymap {
                         Tetik(
                             j.getInt("i"), j.optString("n", "Tetik"), j.optInt("md", TMode.SERI),
                             j.optInt("c", 25).coerceIn(MIN_CPS, MAX_CPS), j.optDouble("x", 0.8).toFloat(),
-                            j.optDouble("y", 0.3).toFloat(), j.optDouble("r", 0.09).toFloat(), j.optInt("m", -1)
+                            j.optDouble("y", 0.3).toFloat(), j.optDouble("r", 0.09).toFloat(), j.optInt("m", -1),
+                            j.optDouble("rx", -1.0).toFloat(), j.optDouble("ry", -1.0).toFloat(),
+                            j.optDouble("rr", 0.1).toFloat()
                         )
                     )
                 }
@@ -175,19 +181,16 @@ class Keymap {
             t.x = t.x.coerceIn(0f, 1f); t.y = t.y.coerceIn(0f, 1f); t.r = t.r.coerceIn(0.04f, 0.3f)
             if (t.macro != -1 && macroById(t.macro) == null) t.macro = -1
         }
-        // Halkasız tetik hiçbir zaman çalışmaz: bağlı makro yoksa bir halka (makro) oluştur/bağla.
-        if (tetiks.any { it.macro == -1 }) {
-            var ringMacro = macros.firstOrNull { it.hasRing }
-            if (ringMacro == null) {
-                if (macros.size < MAX_MACRO) {
-                    ringMacro = Macro(nextMacroId(), "Makro 1", MMode.HOLD, true, 0.16f, 0.55f, 0.1f)
-                    macros.add(ringMacro)
-                } else {
-                    ringMacro = macros.first()
-                    ringMacro.hasRing = true
-                }
+        // Makroya bağlı olmayan tetik kendi halkasını kullanır; eski kayıtlarda konum yoksa varsayılan ver.
+        var k = 0
+        for (t in tetiks) {
+            if (t.macro != -1) continue
+            if (t.rx < 0f || t.ry < 0f) {
+                t.rx = (0.86f - (k % 3) * 0.13f).coerceIn(0.05f, 0.95f)
+                t.ry = (0.62f - (k / 3) * 0.2f).coerceIn(0.1f, 0.9f)
             }
-            for (t in tetiks) if (t.macro == -1) t.macro = ringMacro.id
+            t.rx = t.rx.coerceIn(0f, 1f); t.ry = t.ry.coerceIn(0f, 1f); t.rr = t.rr.coerceIn(0.04f, 0.3f)
+            k++
         }
     }
 
@@ -205,6 +208,7 @@ class Keymap {
             val j = JSONObject()
             j.put("i", t.id); j.put("n", t.name); j.put("md", t.mode); j.put("c", t.cps)
             j.put("x", t.x.toDouble()); j.put("y", t.y.toDouble()); j.put("r", t.r.toDouble()); j.put("m", t.macro)
+            j.put("rx", t.rx.toDouble()); j.put("ry", t.ry.toDouble()); j.put("rr", t.rr.toDouble())
             ts.put(j)
         }
         o.put("m", ms)

@@ -159,6 +159,11 @@ class GameSession(
             val e = findEl("m${m.id}") ?: continue
             cmd.send("RING ${m.id} ${e.centerX().toInt()} ${e.centerY().toInt()} ${e.rPx.toInt()}")
         }
+        for (t in km.tetiks) {
+            if (t.macro != -1) continue
+            val e = findEl("r${t.id}") ?: continue
+            cmd.send("RING ${1000 + t.id} ${e.centerX().toInt()} ${e.centerY().toInt()} ${e.rPx.toInt()}")
+        }
     }
 
     private fun startEvents() {
@@ -183,6 +188,15 @@ class GameSession(
         val parts = line.split(" ")
         if (parts.size < 2) return
         val id = parts[1].toIntOrNull() ?: return
+        if (id >= 1000) {
+            val t = km.tetikById(id - 1000) ?: return
+            val el = findEl("r${t.id}")
+            when (parts[0]) {
+                "RD" -> { el?.firing = true; el?.invalidate(); tDown(t, false) }
+                "RU" -> { el?.firing = false; el?.invalidate(); tUp(t, false) }
+            }
+            return
+        }
         val m = km.macroById(id) ?: return
         val el = findEl("m$id")
         when (parts[0]) {
@@ -301,7 +315,7 @@ class GameSession(
 
     // ---------- halka / tetik görünümü ----------
 
-    private inner class El(val isRing: Boolean, val elId: Int) : View(svc) {
+    private inner class El(val isRing: Boolean, val elId: Int, val own: Boolean = false) : View(svc) {
         var rPx = 0f
         var title = ""
         var sub = ""
@@ -311,6 +325,7 @@ class GameSession(
         var firing = false
         var faint = false
         var edit = false
+        var ref = false
         lateinit var p: WLP
         val pad = dp(18)
         val extra = dp(26)
@@ -334,15 +349,52 @@ class GameSession(
             if (faint) return
             val cx = pad + rPx
             val cy = pad + rPx
-            val a = if (edit) 255 else if (isRing) 45 else 150
-            fill.color = Color.argb(if (firing) 120 else if (edit) 70 else if (isRing) 0 else 38, 232, 51, 74)
-            c.drawCircle(cx, cy, rPx, fill)
-            line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 70, 95)
-            line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
-            line.pathEffect = null
-            c.drawCircle(cx, cy, rPx, line)
+            val a = if (edit) 255 else if (isRing || ref) 45 else 150
+            val refPoint = ref && !isRing
+            if (!refPoint) {
+                fill.color = Color.argb(if (firing) 120 else if (edit) 70 else if (isRing) 0 else 38, 232, 51, 74)
+                c.drawCircle(cx, cy, rPx, fill)
+                line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 70, 95)
+                line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
+                line.pathEffect = null
+                c.drawCircle(cx, cy, rPx, line)
+            }
 
-            if (isRing) {
+            if (own) {
+                // Referans görünüm: numaralı halka (alt yazı: CPS).
+                txt.color = Color.argb(a, 255, 255, 255)
+                txt.letterSpacing = 0f
+                txt.textSize = rPx * 0.62f
+                val fm0 = txt.fontMetrics
+                c.drawText(title, cx, cy - (fm0.ascent + fm0.descent) / 2f, txt)
+            } else if (refPoint) {
+                // Referans görünüm: nişangâh + "DOKUNMA".
+                val ir = rPx * 0.42f
+                line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 255, 255)
+                line.strokeWidth = dp(2).toFloat()
+                line.pathEffect = null
+                c.drawCircle(cx, cy, ir, line)
+                c.drawLine(cx - rPx * 0.8f, cy, cx - ir * 0.6f, cy, line)
+                c.drawLine(cx + ir * 0.6f, cy, cx + rPx * 0.8f, cy, line)
+                c.drawLine(cx, cy - rPx * 0.8f, cx, cy - ir * 0.6f, line)
+                c.drawLine(cx, cy + ir * 0.6f, cx, cy + rPx * 0.8f, line)
+                fill.color = Pal.ACCENT
+                c.drawCircle(cx, cy, dp(3).toFloat(), fill)
+                txt.textSize = dp(10).toFloat()
+                txt.letterSpacing = 0.1f
+                txt.color = Color.argb(a, 255, 255, 255)
+                c.drawText("DOKUNMA", cx, cy + rPx * 0.8f + dp(12), txt)
+                if (edit && badge > 0) {
+                    val bx = cx + rPx * 0.7f
+                    val by = cy - rPx * 0.7f
+                    fill.color = Pal.ACCENT
+                    c.drawCircle(bx, by, dp(10).toFloat(), fill)
+                    txt.textSize = dp(11).toFloat()
+                    txt.color = Color.WHITE
+                    val f3 = txt.fontMetrics
+                    c.drawText(badge.toString(), bx, by - (f3.ascent + f3.descent) / 2f, txt)
+                }
+            } else if (isRing) {
                 val ir = min(rPx * 0.28f, dp(26).toFloat())
                 line.color = Color.argb(a, 255, 255, 255)
                 line.strokeWidth = dp(2).toFloat()
@@ -386,13 +438,13 @@ class GameSession(
                     c.drawText(badge.toString(), bx, by - (f2.ascent + f2.descent) / 2f, txt)
                 }
             }
-            if (below.isNotEmpty()) {
+            if (below.isNotEmpty() && !refPoint) {
                 txt.textSize = dp(12).toFloat()
                 txt.letterSpacing = 0.2f
                 txt.color = Color.argb(if (edit) 230 else 170, 235, 230, 255)
                 c.drawText(below, cx, cy + rPx + dp(20), txt)
             }
-            if (edit) {
+            if (edit && !refPoint) {
                 val hx = cx + (rPx * cos(handleAngle())).toFloat()
                 val hy = cy + (rPx * sin(handleAngle())).toFloat()
                 c.drawCircle(hx, hy, dp(9).toFloat(), white)
@@ -419,7 +471,7 @@ class GameSession(
                     moved = false
                     val hx = pad + rPx + (rPx * cos(handleAngle())).toFloat()
                     val hy = pad + rPx + (rPx * sin(handleAngle())).toFloat()
-                    mode = if (hypot(e.x - hx, e.y - hy) <= dp(26)) 2 else 1
+                    mode = if (!(ref && !isRing) && hypot(e.x - hx, e.y - hy) <= dp(26)) 2 else 1
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - rx
@@ -455,6 +507,14 @@ class GameSession(
 
         private fun playTouch(e: MotionEvent): Boolean {
             if (!isRing) return false
+            if (own) {
+                val t = km.tetikById(elId) ?: return false
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { firing = true; invalidate(); tDown(t, false) }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { firing = false; invalidate(); tUp(t, false) }
+                }
+                return true
+            }
             val m = km.macroById(elId) ?: return false
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -472,13 +532,17 @@ class GameSession(
         }
     }
 
-    private fun elKey(e: El): String = (if (e.isRing) "m" else "t") + e.elId
+    private fun elKey(e: El): String = (if (e.own) "r" else if (e.isRing) "m" else "t") + e.elId
 
     private fun refreshEl(e: El) {
         e.edit = editing
         e.faint = elementsHidden && !editing
         e.isSel = editing && elKey(e) == selectedKey
-        if (e.isRing) {
+        if (e.own) {
+            val t = km.tetikById(e.elId) ?: return
+            e.title = t.id.toString()
+            e.below = "${t.cps} CPS"
+        } else if (e.isRing) {
             val m = km.macroById(e.elId) ?: return
             e.title = "MAKRO ${m.id}"
             e.below = MMode.label(m.mode)
@@ -488,7 +552,8 @@ class GameSession(
             e.sub = TMode.label(t.mode)
             e.below = "${t.cps} CPS"
             val mc = km.macroById(t.macro)
-            e.badge = if (mc != null) mc.id else 0
+            e.badge = if (mc != null) mc.id else t.id
+            e.ref = t.macro == -1
         }
         val fl = if (editing || (e.isRing && !observe)) baseFlags else baseFlags or WLP.FLAG_NOT_TOUCHABLE
         if (e.p.flags != fl) {
@@ -505,6 +570,7 @@ class GameSession(
     }
 
     private fun rebuildElements() {
+        km.sanitize()
         for (e in els) removeWin(e)
         els.clear()
         link?.let { removeWin(it) }
@@ -516,6 +582,7 @@ class GameSession(
             if (addWin(lv, params(screenW, screenH, 0, 0, baseFlags or WLP.FLAG_NOT_TOUCHABLE))) link = lv
         }
         for (m in km.macros) if (m.hasRing) addEl(true, m.id, m.x, m.y, m.r)
+        for (t in km.tetiks) if (t.macro == -1) addEl(true, t.id, t.rx, t.ry, t.rr, true)
         for (t in km.tetiks) addEl(false, t.id, t.x, t.y, t.r)
         refreshEls()
         syncEmpty()
@@ -532,7 +599,7 @@ class GameSession(
 
         override fun onDraw(c: Canvas) {
             for (t in km.tetiks) {
-                val a = findEl("m${t.macro}") ?: continue
+                val a = (if (t.macro == -1) findEl("r${t.id}") else findEl("m${t.macro}")) ?: continue
                 val b = findEl("t${t.id}") ?: continue
                 c.drawLine(a.centerX(), a.centerY(), b.centerX(), b.centerY(), ln)
             }
@@ -550,7 +617,7 @@ class GameSession(
         col.setPadding(dp(24), dp(18), dp(24), dp(18))
         col.addView(tvw("İlk tetiği ekle", 22f).apply { gravity = Gravity.CENTER })
         col.addView(
-            tvw("Tetiği oyundaki düğmenin üstüne koy, dokunma noktasını basılacak yere sürükle.", 14f, Pal.GRAY)
+            tvw("Her tetik bir halka ve bir dokunma noktasından oluşur. Halkayı oyundaki düğmenin üstüne koy.", 14f, Pal.GRAY)
                 .apply { gravity = Gravity.CENTER },
             lp(wrap(), wrap(), 0f, 0, 6, 0, 0)
         )
@@ -569,9 +636,10 @@ class GameSession(
         if (addWin(col, params(w, h, (screenW - w) / 2, (screenH - h) / 2 - dp(20)))) emptyCard = col
     }
 
-    private fun addEl(isRing: Boolean, id: Int, fx: Float, fy: Float, fr: Float) {
-        val e = El(isRing, id)
+    private fun addEl(isRing: Boolean, id: Int, fx: Float, fy: Float, fr: Float, own: Boolean = false) {
+        val e = El(isRing, id, own)
         e.rPx = (fr * base).coerceIn(dp(26).toFloat(), dp(130).toFloat())
+        if (!isRing && km.tetikById(id)?.macro == -1) e.rPx = dp(34).toFloat()
         val cx = fx * screenW
         val cy = fy * screenH
         e.p = params(e.winW(), e.winH(), (cx - e.pad - e.rPx).toInt(), (cy - e.pad - e.rPx).toInt())
@@ -584,7 +652,10 @@ class GameSession(
         val fx = (e.centerX() / screenW).coerceIn(0f, 1f)
         val fy = (e.centerY() / screenH).coerceIn(0f, 1f)
         val fr = e.rPx / base
-        if (e.isRing) {
+        if (e.own) {
+            km.tetikById(e.elId)?.let { it.rx = fx; it.ry = fy; it.rr = fr }
+            sendRings()
+        } else if (e.isRing) {
             km.macroById(e.elId)?.let { it.x = fx; it.y = fy; it.r = fr }
             sendRings()
         } else {
@@ -598,7 +669,10 @@ class GameSession(
         selectedKey = elKey(e)
         refreshEls()
         val left = e.centerX() > screenW / 2f
-        if (e.isRing) {
+        if (e.own) {
+            val t = km.tetikById(e.elId) ?: return
+            showTetik(t, left)
+        } else if (e.isRing) {
             val m = km.macroById(e.elId) ?: return
             showMacroSettings(m, left)
         } else {
@@ -622,30 +696,30 @@ class GameSession(
         if (once) {
             when (t.mode) {
                 TMode.BASILI -> tap(t, 120)
-                TMode.CIFT -> { tap(t, 12); handler.postDelayed({ tap(t, 12) }, 70) }
+                TMode.CIFT -> { tap(t, 28); handler.postDelayed({ tap(t, 28) }, 110) }
                 TMode.BIRAKINCA -> {}
-                else -> tap(t, 12)
+                else -> tap(t, 28)
             }
             return
         }
         when (t.mode) {
             TMode.SERI -> cmd.send("BURST t${t.id} ${tx(t)} ${ty(t)} ${t.cps}")
             TMode.BASILI -> cmd.send("DOWN t${t.id} ${tx(t)} ${ty(t)}")
-            TMode.TEK -> tap(t, 12)
-            TMode.CIFT -> { tap(t, 12); handler.postDelayed({ tap(t, 12) }, 70) }
+            TMode.TEK -> tap(t, 28)
+            TMode.CIFT -> { tap(t, 28); handler.postDelayed({ tap(t, 28) }, 110) }
             else -> {}
         }
     }
 
     private fun tUp(t: Tetik, once: Boolean) {
         if (once) {
-            if (t.mode == TMode.BIRAKINCA) tap(t, 12)
+            if (t.mode == TMode.BIRAKINCA) tap(t, 28)
             return
         }
         when (t.mode) {
             TMode.SERI -> cmd.send("STOP t${t.id}")
             TMode.BASILI -> cmd.send("UP t${t.id}")
-            TMode.BIRAKINCA -> tap(t, 12)
+            TMode.BIRAKINCA -> tap(t, 28)
             else -> {}
         }
     }
@@ -784,15 +858,18 @@ class GameSession(
     private fun addTetik() {
         if (km.tetiks.size >= Keymap.MAX_TETIK) { toast("En fazla ${Keymap.MAX_TETIK} tetik."); return }
         val id = km.nextTetikId()
-        val n = km.tetiks.size % 5
-        val hadRing = km.macros.any { it.hasRing }
-        val t = Tetik(id, "Tetik $id", TMode.SERI, 25, 0.78f - n * 0.04f, 0.3f + n * 0.06f, 0.09f, km.macros.firstOrNull { it.hasRing }?.id ?: -1)
+        val n = km.tetiks.size
+        // Referans uygulamadaki gibi: her tetik = kendi halkası (oyundaki düğmenin üstüne) + dokunma noktası.
+        val t = Tetik(
+            id, "Tetik $id", TMode.SERI, 16,
+            (0.5f + (n % 4) * 0.06f).coerceAtMost(0.9f), (0.42f + (n / 4) * 0.1f).coerceAtMost(0.9f), 0.09f, -1,
+            (0.86f - (n % 3) * 0.13f).coerceIn(0.05f, 0.95f), (0.62f - (n / 3) * 0.2f).coerceIn(0.1f, 0.9f), 0.1f
+        )
         km.tetiks.add(t)
-        km.sanitize() // halka yoksa otomatik oluşturur ve tetiğe bağlar
-        if (!hadRing) toast("Halka eklendi: halkayı basılı tut, dokunma noktasına otomatik basar.")
-        selectedKey = "t$id"
+        selectedKey = "r$id"
         rebuildElements()
         showTetik(t, true)
+        toast("Halkayı oyundaki düğmenin üstüne koy, dokunma noktasını basılacak yere sürükle.")
     }
 
     // ---------- panel (sheet) ----------
@@ -990,6 +1067,10 @@ class GameSession(
             }
         }
 
+        body.addView(
+            tvw("Halka izleme: " + (if (observe) "açık" else "kapalı (eski yöntem)"), 13f, Pal.GRAY),
+            lp(match(), wrap(), 0f, 0, 10, 0, 0)
+        )
         fun injLabel(): String = "Yöntem: " + when (store.injMode()) { 1 -> "Sistem"; 2 -> "Dokunmatik"; else -> "Otomatik" }
         val injBtn = CButton(svc, injLabel(), false, 15f)
         injBtn.setOnClickListener {
@@ -1100,12 +1181,15 @@ class GameSession(
         val cur = km.macroById(viewId) ?: km.macros.firstOrNull()
         if (ctx != null) {
             val chips = hbox()
+            val own = CButton(svc, "Kendi halkası", ctx.macro == -1, 12f)
+            own.setOnClickListener { ctx.macro = -1; rebuildElements(); showMacroList(ctx, left, -1) }
+            chips.addView(own, lp(wrap(), dp(38), 0f, 0, 0, 6, 0))
             for (m in km.macros) {
                 val b = CButton(svc, "M${m.id}", ctx.macro == m.id, 12f)
-                b.setOnClickListener { ctx.macro = m.id; refreshEls(); showMacroList(ctx, left, m.id) }
+                b.setOnClickListener { ctx.macro = m.id; rebuildElements(); showMacroList(ctx, left, m.id) }
                 chips.addView(b, lp(wrap(), dp(38), 0f, 0, 0, 6, 0))
             }
-            body.addView(tvw("BU TETİK HANGİ MAKRODA", 12f, Pal.GRAY, 0.15f), lp(wrap(), wrap(), 0f, 0, 12, 0, 6))
+            body.addView(tvw("BU TETİK NASIL TETİKLENSİN", 12f, Pal.GRAY, 0.15f), lp(wrap(), wrap(), 0f, 0, 12, 0, 6))
             body.addView(chips)
         } else if (km.macros.size > 1) {
             val chips = hbox()
