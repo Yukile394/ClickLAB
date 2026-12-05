@@ -163,14 +163,16 @@ class CoreService : Service() {
         try { nm.notify(NID_RUN, runNotification()) } catch (e: Exception) { }
     }
 
-    private fun pairNotification(title: String, text: String, withInput: Boolean): Notification {
+    private fun pairNotification(title: String, text: String, withInput: Boolean, alert: Boolean = false): Notification {
         val b = Notification.Builder(this, CH_PAIR)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setOngoing(withInput)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(!alert)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setGroup("clicklab_pair")
             .setShowWhen(false)
         if (withInput) {
             val ri = RemoteInput.Builder(KEY_CODE).setLabel("6 haneli kod").build()
@@ -192,8 +194,11 @@ class CoreService : Service() {
         return b.build()
     }
 
-    private fun postPair(title: String, text: String, withInput: Boolean) {
-        try { nm.notify(NID_PAIR, pairNotification(title, text, withInput)) } catch (e: Exception) { }
+    private fun postPair(title: String, text: String, withInput: Boolean, alert: Boolean = false) {
+        try {
+            if (alert) nm.cancel(NID_PAIR)
+            nm.notify(NID_PAIR, pairNotification(title, text, withInput, alert))
+        } catch (e: Exception) { }
     }
 
     // ---------- eşleme ----------
@@ -208,7 +213,17 @@ class CoreService : Service() {
         pairPort = -1
         Hub.status = "Eşleme kodu bekleniyor"
         Hub.changed()
-        val f = NsdFinder(this, "_adb-tls-pairing._tcp", { _, port -> pairPort = port }, { pairPort = -1 })
+        val f = NsdFinder(this, "_adb-tls-pairing._tcp", { _, port ->
+            val first = pairPort != port
+            pairPort = port
+            if (first) {
+                postPair(
+                    "Eşleme kodu bulundu",
+                    "Bu bildirimi genişlet ve pencerede görünen 6 haneli kodu kutuya yaz.",
+                    true, true
+                )
+            }
+        }, { pairPort = -1 })
         pairFinder = f
         f.start()
         postPair(
