@@ -64,8 +64,9 @@ class GameSession(
     private var focusHeld = false
     private val toggled = HashSet<Int>()
 
+    // FLAG_SPLIT_TOUCH: oyunda bir parmak (joystick) varken ikinci parmağın halkaya ulaşması için şart.
     private val baseFlags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL or
-        WLP.FLAG_LAYOUT_IN_SCREEN or WLP.FLAG_LAYOUT_NO_LIMITS
+        WLP.FLAG_LAYOUT_IN_SCREEN or WLP.FLAG_LAYOUT_NO_LIMITS or WLP.FLAG_SPLIT_TOUCH
 
     private val attached = HashSet<View>()
 
@@ -77,6 +78,8 @@ class GameSession(
     private var sheetLeft = false
     private var counter: TextView? = null
     private val els = ArrayList<El>()
+    private var link: View? = null
+    private var emptyCard: View? = null
     private var selectedKey = ""
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -87,8 +90,16 @@ class GameSession(
         }
     }
 
+    /** Sunucuya ekran dönüşünü ve tıklama yöntemini bildirir (evdev koordinat çevirisi için gerekli). */
+    private fun sendScreen() {
+        val rot = try { dm.getDisplay(Display.DEFAULT_DISPLAY).rotation } catch (e: Exception) { 0 }
+        cmd.send("SCR $rot $screenW $screenH")
+        cmd.send("MODE ${store.injMode()}")
+    }
+
     init {
         measureScreen()
+        sendScreen()
         km = store.keymap(pkg, portrait)
         dm.registerDisplayListener(displayListener, handler)
     }
@@ -124,18 +135,20 @@ class GameSession(
 
     private fun onScreenChanged() {
         val b = wm.maximumWindowMetrics.bounds
-        if (b.width() == screenW && b.height() == screenH) return
+        if (b.width() == screenW && b.height() == screenH) { sendScreen(); return }
         cmd.send("STOPALL")
         toggled.clear()
         val was = shown
         if (was) hideAll()
         editing = false
         measureScreen()
+        sendScreen()
         km = store.keymap(pkg, portrait)
         if (was) showAll()
     }
 
     private fun showAll() {
+        sendScreen()
         if (editing) {
             showBar()
         } else {
@@ -147,6 +160,10 @@ class GameSession(
     private fun hideAll() {
         for (e in els) removeWin(e)
         els.clear()
+        link?.let { removeWin(it) }
+        link = null
+        emptyCard?.let { removeWin(it) }
+        emptyCard = null
         fab?.let { removeWin(it) }
         fab = null
         bar?.let { removeWin(it) }
@@ -272,9 +289,9 @@ class GameSession(
             val cx = pad + rPx
             val cy = pad + rPx
             val a = if (edit) 255 else 150
-            fill.color = Color.argb(if (firing) 150 else if (edit) 70 else 38, 139, 92, 246)
+            fill.color = Color.argb(if (firing) 150 else if (edit) 70 else 38, 232, 51, 74)
             c.drawCircle(cx, cy, rPx, fill)
-            line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 139, 92, 246)
+            line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 70, 95)
             line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
             line.pathEffect = null
             c.drawCircle(cx, cy, rPx, line)
@@ -307,7 +324,7 @@ class GameSession(
                 val fm = txt.fontMetrics
                 c.drawText(title, cx, cy - (fm.ascent + fm.descent) / 2f, txt)
                 txt.textSize = dp(9).toFloat()
-                txt.color = Color.argb(a, 200, 190, 240)
+                txt.color = Color.argb(a, 255, 190, 200)
                 c.drawText("TETİK", cx, cy + rPx * 0.5f + dp(9), txt)
                 txt.textSize = dp(11).toFloat()
                 txt.color = Color.argb(a, 255, 255, 255)
@@ -380,6 +397,7 @@ class GameSession(
                         }
                         updWin(this, p)
                         invalidate()
+                        link?.invalidate()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -436,16 +454,72 @@ class GameSession(
 
     private fun refreshEls() {
         for (e in els) refreshEl(e)
+        link?.invalidate()
         counter?.text = "${km.tetiks.size}/${Keymap.MAX_TETIK}"
     }
 
     private fun rebuildElements() {
         for (e in els) removeWin(e)
         els.clear()
-        if (!shown) return
+        link?.let { removeWin(it) }
+        link = null
+        if (!shown) { syncEmpty(); return }
+        if (editing) {
+            // Halka ile dokunma noktasını bağlayan kesikli çizgiler (halkaların altında kalsın diye önce eklenir).
+            val lv = LinkView()
+            if (addWin(lv, params(screenW, screenH, 0, 0, baseFlags or WLP.FLAG_NOT_TOUCHABLE))) link = lv
+        }
         for (m in km.macros) if (m.hasRing) addEl(true, m.id, m.x, m.y, m.r)
         for (t in km.tetiks) addEl(false, t.id, t.x, t.y, t.r)
         refreshEls()
+        syncEmpty()
+    }
+
+    private inner class LinkView : View(svc) {
+        private val ln = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.argb(210, 255, 255, 255)
+            strokeWidth = dp(2).toFloat()
+            pathEffect = DashPathEffect(floatArrayOf(dp(7).toFloat(), dp(6).toFloat()), 0f)
+        }
+
+        override fun onDraw(c: Canvas) {
+            for (t in km.tetiks) {
+                val a = findEl("m${t.macro}") ?: continue
+                val b = findEl("t${t.id}") ?: continue
+                c.drawLine(a.centerX(), a.centerY(), b.centerX(), b.centerY(), ln)
+            }
+        }
+    }
+
+    /** Hiç tetik yokken düzenleme ekranında "İlk tetiği ekle" kartı. */
+    private fun syncEmpty() {
+        emptyCard?.let { removeWin(it) }
+        emptyCard = null
+        if (!shown || !editing || km.tetiks.isNotEmpty()) return
+        val col = vbox()
+        col.gravity = Gravity.CENTER_HORIZONTAL
+        col.background = svc.chamfer(Pal.PANEL, Pal.LINE, 12)
+        col.setPadding(dp(24), dp(18), dp(24), dp(18))
+        col.addView(tvw("İlk tetiği ekle", 22f).apply { gravity = Gravity.CENTER })
+        col.addView(
+            tvw("Tetiği oyundaki düğmenin üstüne koy, dokunma noktasını basılacak yere sürükle.", 14f, Pal.GRAY)
+                .apply { gravity = Gravity.CENTER },
+            lp(wrap(), wrap(), 0f, 0, 6, 0, 0)
+        )
+        val row = hbox()
+        val add = CButton(svc, "+ Tetik ekle", true, 15f)
+        add.setOnClickListener { addTetik() }
+        val kod = CButton(svc, "Kod gir", false, 15f)
+        kod.setOnClickListener { showCode() }
+        row.addView(add, lp(wrap(), dp(46), 0f, 0, 0, 10, 0))
+        row.addView(kod, lp(wrap(), dp(46)))
+        col.addView(row, lp(wrap(), wrap(), 0f, 0, 14, 0, 0))
+        val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        col.measure(spec, spec)
+        val w = min(col.measuredWidth, screenW - dp(24))
+        val h = col.measuredHeight
+        if (addWin(col, params(w, h, (screenW - w) / 2, (screenH - h) / 2 - dp(20)))) emptyCard = col
     }
 
     private fun addEl(isRing: Boolean, id: Int, fx: Float, fy: Float, fr: Float) {
@@ -579,6 +653,7 @@ class GameSession(
         closeSheet()
         showBar()
         rebuildElements()
+        toast("Yerini değiştirmek için sürükle · boyut için beyaz topuzu çek · ayarlar için tetiğe ya da dokunma noktasına dokun")
     }
 
     private fun exitEdit(save: Boolean) {
@@ -866,6 +941,22 @@ class GameSession(
                 body.addView(r, lp(match(), wrap(), 0f, 0, 4, 0, 4))
             }
         }
+
+        fun injLabel(): String = "Yöntem: " + when (store.injMode()) { 1 -> "Sistem"; 2 -> "Dokunmatik"; else -> "Otomatik" }
+        val injBtn = CButton(svc, injLabel(), false, 15f)
+        injBtn.setOnClickListener {
+            store.setInjMode((store.injMode() + 1) % 3)
+            cmd.send("MODE ${store.injMode()}")
+            injBtn.setLabel(injLabel())
+        }
+        body.addView(injBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
+
+        val diagBtn = CButton(svc, "Tanılama", false, 15f)
+        diagBtn.setOnClickListener {
+            sendScreen()
+            cmd.request("DIAG") { resp -> handler.post { toast(resp ?: "Sunucuya ulaşılamadı") } }
+        }
+        body.addView(diagBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
 
         val exit = CButton(svc, "Oturumu kapat", false, 15f)
         exit.setOnClickListener { closeSheet(); onExit() }

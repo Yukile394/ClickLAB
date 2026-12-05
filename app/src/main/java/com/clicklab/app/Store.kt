@@ -67,6 +67,10 @@ class Store(context: Context) {
     fun paired(): Boolean = prefs.getBoolean("paired", false)
     fun setPaired(v: Boolean) = prefs.edit().putBoolean("paired", v).apply()
 
+    /** Tıklama yöntemi: 0 otomatik, 1 sistem, 2 dokunmatik (evdev). */
+    fun injMode(): Int = prefs.getInt("inj_mode", 0)
+    fun setInjMode(v: Int) = prefs.edit().putInt("inj_mode", v).apply()
+
     fun batterySeen(): Boolean = prefs.getBoolean("battery_seen", false)
     fun setBatterySeen() = prefs.edit().putBoolean("battery_seen", true).apply()
 }
