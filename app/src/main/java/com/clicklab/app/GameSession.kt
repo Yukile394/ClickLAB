@@ -79,6 +79,8 @@ class GameSession(
     private var counter: TextView? = null
     private val els = ArrayList<El>()
     private var link: View? = null
+    private var evt: EventClient? = null
+    @Volatile private var observe = false
     private var emptyCard: View? = null
     private var selectedKey = ""
 
@@ -122,6 +124,8 @@ class GameSession(
 
     fun destroy() {
         shown = false
+        evt?.stop()
+        evt = null
         hideAll()
         try { dm.unregisterDisplayListener(displayListener) } catch (e: Exception) { }
         handler.removeCallbacksAndMessages(null)
@@ -147,7 +151,48 @@ class GameSession(
         if (was) showAll()
     }
 
+    /** Sunucuya halkaların ekran konumunu bildirir (parmak halkaya girince sunucu haber verir). */
+    private fun sendRings() {
+        cmd.send("RINGCLR")
+        for (m in km.macros) {
+            if (!m.hasRing) continue
+            val e = findEl("m${m.id}") ?: continue
+            cmd.send("RING ${m.id} ${e.centerX().toInt()} ${e.centerY().toInt()} ${e.rPx.toInt()}")
+        }
+    }
+
+    private fun startEvents() {
+        if (evt != null) return
+        val c = EventClient(store.token(), { ok ->
+            handler.post {
+                if (observe != ok) {
+                    observe = ok
+                    refreshEls()
+                }
+                if (ok) sendRings()
+            }
+        }, { line ->
+            handler.post { onRingEvent(line) }
+        })
+        evt = c
+        c.start()
+    }
+
+    private fun onRingEvent(line: String) {
+        if (!shown || editing) return
+        val parts = line.split(" ")
+        if (parts.size < 2) return
+        val id = parts[1].toIntOrNull() ?: return
+        val m = km.macroById(id) ?: return
+        val el = findEl("m$id")
+        when (parts[0]) {
+            "RD" -> { el?.firing = true; el?.invalidate(); macroPress(m) }
+            "RU" -> { el?.firing = false; el?.invalidate(); macroRelease(m) }
+        }
+    }
+
     private fun showAll() {
+        startEvents()
         sendScreen()
         if (editing) {
             showBar()
@@ -158,6 +203,7 @@ class GameSession(
     }
 
     private fun hideAll() {
+        cmd.send("RINGCLR")
         for (e in els) removeWin(e)
         els.clear()
         link?.let { removeWin(it) }
@@ -288,8 +334,8 @@ class GameSession(
             if (faint) return
             val cx = pad + rPx
             val cy = pad + rPx
-            val a = if (edit) 255 else 150
-            fill.color = Color.argb(if (firing) 150 else if (edit) 70 else 38, 232, 51, 74)
+            val a = if (edit) 255 else if (isRing) 45 else 150
+            fill.color = Color.argb(if (firing) 120 else if (edit) 70 else if (isRing) 0 else 38, 232, 51, 74)
             c.drawCircle(cx, cy, rPx, fill)
             line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 70, 95)
             line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
@@ -444,7 +490,7 @@ class GameSession(
             val mc = km.macroById(t.macro)
             e.badge = if (mc != null) mc.id else 0
         }
-        val fl = if (editing || e.isRing) baseFlags else baseFlags or WLP.FLAG_NOT_TOUCHABLE
+        val fl = if (editing || (e.isRing && !observe)) baseFlags else baseFlags or WLP.FLAG_NOT_TOUCHABLE
         if (e.p.flags != fl) {
             e.p.flags = fl
             updWin(e, e.p)
@@ -473,6 +519,7 @@ class GameSession(
         for (t in km.tetiks) addEl(false, t.id, t.x, t.y, t.r)
         refreshEls()
         syncEmpty()
+        sendRings()
     }
 
     private inner class LinkView : View(svc) {
@@ -539,6 +586,7 @@ class GameSession(
         val fr = e.rPx / base
         if (e.isRing) {
             km.macroById(e.elId)?.let { it.x = fx; it.y = fy; it.r = fr }
+            sendRings()
         } else {
             km.tetikById(e.elId)?.let { it.x = fx; it.y = fy; it.r = fr }
         }

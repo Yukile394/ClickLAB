@@ -18,7 +18,7 @@ class ServerClient(private val token: String) {
 
     companion object {
         const val PORT = 8721
-        const val VERSION = 2
+        const val VERSION = 3
         const val OK = 1
         const val DOWN = 0
         const val OLD = -1
