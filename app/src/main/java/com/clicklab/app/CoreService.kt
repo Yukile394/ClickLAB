@@ -67,6 +67,7 @@ class CoreService : Service() {
         private const val CH_PAIR = "cl_pair"
         private const val NID_RUN = 1
         private const val NID_PAIR = 2
+        private const val SERVER_LOG = "/data/local/tmp/clicklab_server.log"
     }
 
     private lateinit var store: Store
@@ -83,6 +84,8 @@ class CoreService : Service() {
     private var pollRunnable: Runnable? = null
     private var missStreak = 0
     @Volatile private var started = false
+    private var attachedConn: AdbConn? = null
+    private val attachedOut = StringBuilder()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -277,33 +280,106 @@ class CoreService : Service() {
 
     // ---------- sunucuyu başlatma ----------
 
-    /** Sunucunun çıktısı buraya yazılır; hata olursa nedenini kullanıcıya gösterebilmek için. */
-    private fun serverLogPath(): String? = try {
-        val d = getExternalFilesDir(null)
-        if (d != null) { d.mkdirs(); File(d, "server.log").absolutePath } else null
-    } catch (e: Exception) { null }
+    private fun killOld(): String =
+        "for p in \$(pidof clicklab_server 2>/dev/null); do kill \$p 2>/dev/null; done; sleep 0.4; "
 
-    private fun serverLogTail(): String {
-        return try {
-            val p = serverLogPath() ?: return ""
-            val f = File(p)
-            if (!f.exists()) return ""
-            val lines = f.readLines().map { it.trim() }.filter { it.isNotEmpty() }
-            lines.takeLast(3).joinToString(" | ").take(220)
-        } catch (e: Throwable) { "" }
-    }
+    private fun serverArgs(): String =
+        "app_process /system/bin --nice-name=clicklab_server " +
+            "com.clicklab.app.server.InputServer ${ServerClient.PORT} ${store.token()}"
 
+    /**
+     * Sunucuyu ADB oturumundan bağımsız (arka planda) başlatır.
+     * Eski/yarım kalmış sunucu portu tutuyorsa önce kapatılır. Çıktı shell'in yazabildiği günlük dosyasına gider.
+     */
     private fun serverCommand(): String {
         val apk = applicationInfo.sourceDir
-        val log = serverLogPath() ?: "/dev/null"
-        // 1) Eski/yarım kalmış sunucu portu tutuyorsa (örn. uygulama yeniden kurulup token değiştiyse) kapat.
-        // 2) Günlük dosyası açılamazsa /dev/null'a düş (yoksa komut hiç çalışmaz).
-        // 3) setsid + nohup: ADB oturumu kapanınca sunucu da ölmesin.
-        return "for p in \$(pidof clicklab_server 2>/dev/null); do kill \$p 2>/dev/null; done; sleep 0.4; " +
-            "LOG='$log'; ( : > \"\$LOG\" ) 2>/dev/null || LOG=/dev/null; " +
+        return killOld() +
             "S=''; command -v setsid >/dev/null 2>&1 && S=setsid; " +
-            "CLASSPATH='$apk' nohup \$S app_process /system/bin --nice-name=clicklab_server " +
-            "com.clicklab.app.server.InputServer ${ServerClient.PORT} ${store.token()} >\"\$LOG\" 2>&1 &"
+            "CLASSPATH='$apk' nohup \$S ${serverArgs()} >$SERVER_LOG 2>&1 & echo pid=\$!"
+    }
+
+    /** Yedek yöntem: sunucu ADB oturumuna bağlı çalışır, çıktısı doğrudan okunur. */
+    private fun attachedCommand(): String {
+        val apk = applicationInfo.sourceDir
+        return killOld() + "CLASSPATH='$apk' exec ${serverArgs()} 2>&1"
+    }
+
+    private fun diagCommand(): String =
+        "echo uid=\$(id -u) sdk=\$(getprop ro.build.version.sdk); echo pids=\$(pidof clicklab_server); " +
+            "echo apk=\$(ls '${applicationInfo.sourceDir}' 2>&1 | head -c 90); tail -n 8 $SERVER_LOG 2>&1"
+
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (e: Throwable) { "?" }
+
+    private fun tidy(s: String): String =
+        s.replace('\r', ' ').split('\n').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" | ").take(260)
+
+    private fun closeQuiet(m: AdbConn) {
+        try { (m as? Closeable)?.close() } catch (e: Throwable) { }
+    }
+
+    /** AdbStream sınıfına derleme zamanında bağlanmadan giriş akışını alır. */
+    private fun streamIn(st: Any): java.io.InputStream? = try {
+        val mt = st.javaClass.methods.firstOrNull { it.name == "openInputStream" && it.parameterTypes.isEmpty() }
+        mt?.isAccessible = true
+        mt?.invoke(st) as? java.io.InputStream
+    } catch (e: Throwable) { null }
+
+    /** Tek bir shell komutu çalıştırıp çıktısını (en fazla waitMs kadar bekleyerek) döndürür. */
+    private fun runShell(m: AdbConn, cmdLine: String, waitMs: Long): String {
+        val st = m.openStream("shell:$cmdLine")
+        val sb = StringBuilder()
+        val ins = streamIn(st)
+        val t = Thread {
+            try {
+                if (ins != null) {
+                    val buf = ByteArray(1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        synchronized(sb) { sb.append(String(buf, 0, n)) }
+                    }
+                }
+            } catch (e: Throwable) { }
+        }
+        t.isDaemon = true
+        t.start()
+        try { t.join(waitMs) } catch (e: InterruptedException) { }
+        try { (st as? Closeable)?.close() } catch (e: Throwable) { }
+        return synchronized(sb) { sb.toString() }.trim()
+    }
+
+    private fun startAttached(m: AdbConn) {
+        val st = m.openStream("shell:" + attachedCommand())
+        synchronized(attachedOut) { attachedOut.setLength(0) }
+        val ins = streamIn(st)
+        val t = Thread {
+            try {
+                if (ins != null) {
+                    val buf = ByteArray(1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        synchronized(attachedOut) {
+                            attachedOut.append(String(buf, 0, n))
+                            if (attachedOut.length > 2000) attachedOut.delete(0, attachedOut.length - 2000)
+                        }
+                    }
+                }
+            } catch (e: Throwable) { }
+        }
+        t.isDaemon = true
+        t.start()
+    }
+
+    private fun waitServer(ms: Long): Boolean {
+        val end = System.currentTimeMillis() + ms
+        while (true) {
+            if (serverUp()) return true
+            if (System.currentTimeMillis() >= end) return false
+            try { Thread.sleep(400) } catch (e: InterruptedException) { return false }
+        }
     }
 
     /** Sunucu zaten çalışıyorsa true. Eski sürümse kapatılır, false döner. */
@@ -333,11 +409,24 @@ class CoreService : Service() {
         return false
     }
 
+    private class PairingLostException : Exception("Eşleme geçersiz oldu. 3. adımdan ClickLab'ı yeniden eşle.")
+
+    private fun isPairingRequired(t: Throwable?): Boolean {
+        var c: Throwable? = t
+        var depth = 0
+        while (c != null && depth < 6) {
+            if (c.javaClass.simpleName.contains("PairingRequired", true)) return true
+            if (c.message?.contains("pairing is required", true) == true) return true
+            c = c.cause
+            depth++
+        }
+        return false
+    }
+
     /** ADB (veya Shizuku) ile InputServer'ı başlatır. Bloklar: arka plan thread'inde çağır. */
     private fun activate(viaShizuku: Boolean) {
         Hub.status = "ClickLab başlatılıyor…"
         Hub.changed()
-        var cleanup: (() -> Unit)? = null
         try {
             if (serverUp()) {
                 finishActive()
@@ -346,17 +435,9 @@ class CoreService : Service() {
             Thread.sleep(300)
             if (viaShizuku) {
                 startViaShizuku()
+                if (!waitServer(10000)) throw IllegalStateException("Sunucu başlamadı [v${appVersion()}]")
             } else {
-                cleanup = startViaAdb()
-            }
-            var ok = false
-            for (i in 0 until 25) {
-                if (serverUp()) { ok = true; break }
-                Thread.sleep(400)
-            }
-            if (!ok) {
-                val tail = serverLogTail()
-                throw IllegalStateException("Sunucu başlamadı" + if (tail.isNotEmpty()) " ($tail)" else "")
+                startViaAdb()
             }
             finishActive()
         } catch (t: Throwable) {
@@ -371,8 +452,6 @@ class CoreService : Service() {
             Hub.status = "Başlatılamadı: $msg"
             postPair("ClickLab başlatılamadı", "Wi-Fi ve Kablosuz hata ayıklama açık olmalı. $msg", false)
             Hub.changed()
-        } finally {
-            try { cleanup?.invoke() } catch (e: Throwable) { }
         }
     }
 
@@ -384,10 +463,8 @@ class CoreService : Service() {
         Hub.changed()
     }
 
-    /** Sunucuyu ADB ile başlatır. Dönen işlev bağlantıyı kapatır; sunucu ayağa kalkana kadar çağrılmamalı. */
-    private fun startViaAdb(): () -> Unit {
+    private fun connectAdb(): AdbConn {
         val m = AdbConn.get(this)
-        var connected = false
         var last: Throwable? = null
         for (attempt in 0 until 3) {
             val port = findConnectPort(if (attempt == 0) 9000L else 4000L)
@@ -398,23 +475,38 @@ class CoreService : Service() {
             try {
                 val rc: Any? = m.connect("127.0.0.1", port)
                 if (rc == false) throw IllegalStateException("ADB bağlantısı kurulamadı (yeniden eşle)")
-                connected = true
-                break
+                return m
             } catch (t: Throwable) {
                 last = t
-                try { (m as? Closeable)?.close() } catch (e: Throwable) { }
+                closeQuiet(m)
                 try { Thread.sleep(700) } catch (e: InterruptedException) { }
             }
         }
-        if (!connected) {
-            val l = last
-            if (isPairingRequired(l)) throw PairingLostException()
-            throw (l ?: IllegalStateException("ADB bağlantısı kurulamadı"))
-        }
-        val st = m.openStream("shell:" + serverCommand())
-        return {
-            try { (st as? Closeable)?.close() } catch (e: Throwable) { }
-            try { (m as? Closeable)?.close() } catch (e: Throwable) { }
+        if (isPairingRequired(last)) throw PairingLostException()
+        throw (last ?: IllegalStateException("ADB bağlantısı kurulamadı"))
+    }
+
+    /**
+     * 1) Sunucuyu arka planda ayrık başlatır. 2) Açılmazsa nedenini (günlük/süreç/apk) telefondan okur.
+     * 3) Yedek olarak sunucuyu ADB oturumuna bağlı çalıştırır (bu durumda bağlantı açık tutulur).
+     */
+    private fun startViaAdb() {
+        val m = connectAdb()
+        var keepOpen = false
+        try {
+            runShell(m, serverCommand(), 5000)
+            if (waitServer(7000)) return
+            val diag = try { runShell(m, diagCommand(), 5000) } catch (e: Throwable) { "tanılama alınamadı" }
+            startAttached(m)
+            if (waitServer(8000)) {
+                attachedConn = m
+                keepOpen = true
+                return
+            }
+            val out = synchronized(attachedOut) { attachedOut.toString() }
+            throw IllegalStateException("Sunucu başlamadı [v${appVersion()}] " + tidy(diag + "\n" + out))
+        } finally {
+            if (!keepOpen) closeQuiet(m)
         }
     }
 
@@ -432,6 +524,8 @@ class CoreService : Service() {
             if (cmd.connectBlocking() == ServerClient.OK) cmd.requestNow("QUIT")
         } catch (e: Exception) { }
         cmd.closeBlocking()
+        attachedConn?.let { closeQuiet(it) }
+        attachedConn = null
         Hub.active = false
         Hub.status = ""
         Hub.changed()
