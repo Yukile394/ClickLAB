@@ -29,11 +29,21 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
-    private static Object target;
-    private static Method inject;
-    private static int injectArity;
+    private static final class Inj {
+        String name;
+        Object target;
+        Method m;
+        int arity;
+    }
+
+    private static final ArrayList<Inj> INJS = new ArrayList<Inj>();
+    private static int cur = 0;
+    private static String lastErr = "";
+    private static volatile long okCount = 0;
+    private static volatile long failCount = 0;
+    private static volatile int shellInflight = 0;
 
     private static final Object LOCK = new Object();
     private static final ArrayList<Ptr> PTRS = new ArrayList<Ptr>();
@@ -69,9 +79,13 @@ public final class InputServer {
             long hold = Math.min(12000000L, period / 2);
             long next = System.nanoTime();
             while (!stop) {
-                down(key, x, y);
-                sleepNanos(hold);
-                up(key);
+                if (useShell()) {
+                    shellTap(x, y);
+                } else {
+                    down(key, x, y);
+                    sleepNanos(hold);
+                    up(key);
+                }
                 next += period;
                 long wait = next - System.nanoTime();
                 if (wait > 0) {
@@ -146,6 +160,10 @@ public final class InputServer {
                         POOL.execute(new Runnable() {
                             @Override
                             public void run() {
+                                if (useShell()) {
+                                    shellTap(x, y);
+                                    return;
+                                }
                                 String k = "tap" + System.nanoTime();
                                 down(k, x, y);
                                 sleepNanos(Math.max(5L, hold) * 1000000L);
@@ -162,6 +180,8 @@ public final class InputServer {
                         move(p[1], Float.parseFloat(p[2]), Float.parseFloat(p[3]));
                     } else if (c.equals("UP") && p.length >= 2) {
                         up(p[1]);
+                    } else if (c.equals("DIAG")) {
+                        reply(out, diag());
                     } else if (c.equals("STOPALL")) {
                         stopAll();
                     } else if (c.equals("FOCUS")) {
@@ -317,69 +337,113 @@ public final class InputServer {
             pc[i].pressure = 1f;
             pc[i].size = 1f;
         }
-        MotionEvent ev = MotionEvent.obtain(downTime, now, action, n, pp, pc, 0, 0, 1f, 1f, 0, 0,
+        MotionEvent ev = MotionEvent.obtain(downTime, now, action, n, pp, pc, 0, 0, 1f, 1f, -1, 0,
                 InputDevice.SOURCE_TOUCHSCREEN, 0);
+        boolean ok = false;
         try {
-            if (inject != null) {
-                if (injectArity == 2) {
-                    inject.invoke(target, ev, 0);
-                } else {
-                    inject.invoke(target, ev, 0, -1);
+            int size = INJS.size();
+            for (int t = 0; t < size && !ok; t++) {
+                int idx = (cur + t) % size;
+                Inj j = INJS.get(idx);
+                try {
+                    Object r = (j.arity == 2) ? j.m.invoke(j.target, ev, 0) : j.m.invoke(j.target, ev, 0, -1);
+                    if (r == null || Boolean.TRUE.equals(r)) {
+                        ok = true;
+                        cur = idx;
+                    } else {
+                        lastErr = j.name + " false";
+                    }
+                } catch (Throwable e) {
+                    Throwable c = e.getCause() != null ? e.getCause() : e;
+                    lastErr = j.name + ": " + c;
                 }
             }
-        } catch (Throwable ignored) {
         } finally {
             ev.recycle();
         }
+        if (ok) okCount++; else failCount++;
     }
 
-    private static boolean tryClass(String cls, String getter) {
-        try {
-            Class<?> c = Class.forName(cls);
-            Method gi = c.getDeclaredMethod(getter);
-            gi.setAccessible(true);
-            Object inst = gi.invoke(null);
-            return bind(inst);
-        } catch (Throwable t) {
-            return false;
-        }
+    /** Hiçbir enjeksiyon yolu çalışmıyorsa "input" komutuna düşülür. */
+    private static boolean useShell() {
+        return okCount == 0 && failCount >= 2;
     }
 
-    private static boolean bind(Object inst) {
-        if (inst == null) return false;
+    private static void shellTap(final float x, final float y) {
+        if (shellInflight >= 4) return;
+        shellInflight++;
+        POOL.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Process p = Runtime.getRuntime().exec(new String[]{"input", "tap", String.valueOf((int) x), String.valueOf((int) y)});
+                    p.waitFor();
+                } catch (Throwable ignored) {
+                } finally {
+                    shellInflight--;
+                }
+            }
+        });
+    }
+
+    private static String diag() {
+        StringBuilder sb = new StringBuilder("DIAG v").append(VERSION).append(" yol=");
+        for (Inj j : INJS) sb.append(j.name).append('/').append(j.arity).append(' ');
+        sb.append("ok=").append(okCount).append(" hata=").append(failCount).append(" kabuk=").append(useShell());
+        sb.append(" son=").append(lastErr.replace('\n', ' '));
+        return sb.toString();
+    }
+
+    private static void addInj(String name, Object inst) {
+        if (inst == null) return;
         Class<?> c = inst.getClass();
         try {
             Method m = c.getMethod("injectInputEvent", InputEvent.class, int.class);
             m.setAccessible(true);
-            target = inst;
-            inject = m;
-            injectArity = 2;
-            return true;
+            Inj j = new Inj();
+            j.name = name;
+            j.target = inst;
+            j.m = m;
+            j.arity = 2;
+            INJS.add(j);
         } catch (Throwable ignored) {
         }
         try {
             Method m = c.getMethod("injectInputEvent", InputEvent.class, int.class, int.class);
             m.setAccessible(true);
-            target = inst;
-            inject = m;
-            injectArity = 3;
-            return true;
+            Inj j = new Inj();
+            j.name = name;
+            j.target = inst;
+            j.m = m;
+            j.arity = 3;
+            INJS.add(j);
         } catch (Throwable ignored) {
         }
-        return false;
+    }
+
+    private static void tryClass(String cls, String getter) {
+        try {
+            Class<?> c = Class.forName(cls);
+            Method gi = c.getDeclaredMethod(getter);
+            gi.setAccessible(true);
+            addInj(cls.substring(cls.lastIndexOf('.') + 1), gi.invoke(null));
+        } catch (Throwable t) {
+            lastErr = cls + ": " + t;
+        }
     }
 
     private static void initInjector() {
-        if (tryClass("android.hardware.input.InputManager", "getInstance")) return;
-        if (tryClass("android.hardware.input.InputManagerGlobal", "getInstance")) return;
+        tryClass("android.hardware.input.InputManager", "getInstance");
+        tryClass("android.hardware.input.InputManagerGlobal", "getInstance");
         try {
             Class<?> sm = Class.forName("android.os.ServiceManager");
             Method gs = sm.getDeclaredMethod("getService", String.class);
             IBinder b = (IBinder) gs.invoke(null, "input");
             Class<?> stub = Class.forName("android.hardware.input.IInputManager$Stub");
             Method asI = stub.getMethod("asInterface", IBinder.class);
-            bind(asI.invoke(null, b));
-        } catch (Throwable ignored) {
+            addInj("IInputManager", asI.invoke(null, b));
+        } catch (Throwable t) {
+            lastErr = "IInputManager: " + t;
         }
     }
 
