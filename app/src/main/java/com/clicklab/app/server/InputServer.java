@@ -111,6 +111,7 @@ public final class InputServer {
                 System.exit(2);
                 return;
             }
+            System.out.println("InputServer basliyor uid=" + android.os.Process.myUid());
             final int port = Integer.parseInt(args[0]);
             final String token = args[1];
             initInjector();
