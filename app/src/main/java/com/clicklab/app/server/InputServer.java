@@ -7,6 +7,7 @@ import android.view.InputEvent;
 import android.view.MotionEvent;
 
 import java.io.BufferedReader;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -32,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 2;
+    static final int VERSION = 3;
 
     private static final class Inj {
         String name;
@@ -257,6 +258,159 @@ public final class InputServer {
         }
     }
 
+    // ---------- gözlemci: gerçek dokunuşları /dev/input'tan izler (halka penceresi olmadan) ----------
+    // Halka dokunuşu yakalayan bir pencere olursa joystick ve kamera parmakları ölür. Bunun yerine halkalar
+    // sadece görsel kalır; gerçek parmak oyuna gider, sunucu parmağın halka içinde olup olmadığını izler.
+
+    private static final Object RING_LOCK = new Object();
+    private static final HashMap<Integer, float[]> RINGS = new HashMap<Integer, float[]>();
+    private static final HashMap<Integer, Integer> RCOUNT = new HashMap<Integer, Integer>();
+    private static volatile OutputStream evtOut;
+    private static volatile boolean evObs = false;
+
+    private static void startObserver() {
+        if (!evReady || evObs) return;
+        final String path = evPath;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                observeLoop(path);
+            }
+        }, "clicklab-obs");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static float[] screenXY(int rawX, int rawY) {
+        float w = scrW, h = scrH;
+        int rot = scrRot;
+        float nw = (rot == 1 || rot == 3) ? h : w;
+        float nh = (rot == 1 || rot == 3) ? w : h;
+        float nx = rawX / (float) Math.max(1, evMaxX) * nw;
+        float ny = rawY / (float) Math.max(1, evMaxY) * nh;
+        switch (rot) {
+            case 1: return new float[]{ny, nw - nx};
+            case 2: return new float[]{nw - nx, nh - ny};
+            case 3: return new float[]{nh - ny, nx};
+            default: return new float[]{nx, ny};
+        }
+    }
+
+    private static void emit(String line) {
+        OutputStream o = evtOut;
+        if (o != null) reply(o, line);
+    }
+
+    private static int obsDown(int rawX, int rawY) {
+        if (scrW <= 0 || scrH <= 0) return -1;
+        float[] sp = screenXY(rawX, rawY);
+        int bestId = -1;
+        float bestD = Float.MAX_VALUE;
+        synchronized (RING_LOCK) {
+            for (Map.Entry<Integer, float[]> e : RINGS.entrySet()) {
+                float[] r = e.getValue();
+                float d = (float) Math.hypot(sp[0] - r[0], sp[1] - r[1]);
+                if (d <= r[2] * 1.1f + 8f && d < bestD) { bestD = d; bestId = e.getKey(); }
+            }
+            if (bestId < 0) return -1;
+            Integer c = RCOUNT.get(bestId);
+            int n = (c == null ? 0 : c) + 1;
+            RCOUNT.put(bestId, n);
+            if (n == 1) emit("RD " + bestId);
+        }
+        return bestId;
+    }
+
+    private static void obsUp(int ringId) {
+        if (ringId < 0) return;
+        synchronized (RING_LOCK) {
+            Integer c = RCOUNT.get(ringId);
+            int n = (c == null ? 0 : c) - 1;
+            if (n <= 0) { RCOUNT.remove(ringId); emit("RU " + ringId); }
+            else RCOUNT.put(ringId, n);
+        }
+    }
+
+    private static void observeLoop(String path) {
+        FileInputStream in = null;
+        int[] bound = null;
+        try {
+            in = new FileInputStream(path);
+            evObs = true;
+            final int sz = android.os.Process.is64Bit() ? 24 : 16;
+            final int n = evMaxSlot + 1;
+            int[] trk = new int[n], sx = new int[n], sy = new int[n];
+            boolean[] dirty = new boolean[n], down = new boolean[n], up = new boolean[n], own = new boolean[n];
+            bound = new int[n];
+            java.util.Arrays.fill(trk, -1);
+            java.util.Arrays.fill(bound, -1);
+            int cs = 0;
+            byte[] buf = new byte[sz * 64];
+            int have = 0;
+            while (true) {
+                int r = in.read(buf, have, buf.length - have);
+                if (r < 0) break;
+                have += r;
+                int off = 0;
+                while (have - off >= sz) {
+                    ByteBuffer bb = ByteBuffer.wrap(buf, off + sz - 8, 8).order(ByteOrder.LITTLE_ENDIAN);
+                    int type = bb.getShort() & 0xffff;
+                    int code = bb.getShort() & 0xffff;
+                    int val = bb.getInt();
+                    off += sz;
+                    if (type == 3) {
+                        if (code == 0x2f) {
+                            if (val >= 0 && val < n) cs = val;
+                        } else if (code == 0x39) {
+                            if (val >= 0) {
+                                trk[cs] = val; down[cs] = true; dirty[cs] = true;
+                                synchronized (EV_LOCK) { own[cs] = EVS.containsValue(cs); }
+                            } else {
+                                if (trk[cs] >= 0) { up[cs] = true; dirty[cs] = true; }
+                                trk[cs] = -1;
+                            }
+                        } else if (code == 0x35) {
+                            sx[cs] = val;
+                        } else if (code == 0x36) {
+                            sy[cs] = val;
+                        }
+                    } else if (type == 0) {
+                        if (code == 0) {
+                            for (int i = 0; i < n; i++) {
+                                if (!dirty[i]) continue;
+                                dirty[i] = false;
+                                if (down[i]) {
+                                    down[i] = false;
+                                    if (!own[i]) bound[i] = obsDown(sx[i], sy[i]);
+                                }
+                                if (up[i]) {
+                                    up[i] = false;
+                                    if (!own[i] && bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
+                                    own[i] = false;
+                                }
+                            }
+                        } else if (code == 3) { // SYN_DROPPED
+                            for (int i = 0; i < n; i++) {
+                                if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
+                                trk[i] = -1; dirty[i] = false; down[i] = false; up[i] = false; own[i] = false;
+                            }
+                        }
+                    }
+                }
+                if (off < have) System.arraycopy(buf, off, buf, 0, have - off);
+                have -= off;
+            }
+        } catch (Throwable t) {
+            lastErr = "obs: " + t;
+        } finally {
+            evObs = false;
+            if (bound != null) {
+                for (int i = 0; i < bound.length; i++) if (bound[i] >= 0) obsUp(bound[i]);
+            }
+            try { if (in != null) in.close(); } catch (Throwable ignored) { }
+        }
+    }
+
     private static void sleepNanos(long n) {
         try {
             Thread.sleep(n / 1000000L, (int) (n % 1000000L));
@@ -275,6 +429,7 @@ public final class InputServer {
             final String token = args[1];
             initInjector();
             initEvdev();
+            startObserver();
             if (INJS.isEmpty()) System.err.println("Enjeksiyon yolu yok: " + lastErr);
             ServerSocket ss = null;
             Throwable bindErr = null;
@@ -314,6 +469,7 @@ public final class InputServer {
     }
 
     private static void handle(Socket s, String token) {
+        boolean isSub = false;
         try {
             s.setTcpNoDelay(true);
             InputStream in = s.getInputStream();
@@ -360,6 +516,17 @@ public final class InputServer {
                         move(p[1], Float.parseFloat(p[2]), Float.parseFloat(p[3]));
                     } else if (c.equals("UP") && p.length >= 2) {
                         up(p[1]);
+                    } else if (c.equals("SUB")) {
+                        isSub = true;
+                        evtOut = out;
+                        reply(out, "SUBOK " + (evObs ? 1 : 0));
+                    } else if (c.equals("RINGCLR")) {
+                        synchronized (RING_LOCK) { RINGS.clear(); RCOUNT.clear(); }
+                    } else if (c.equals("RING") && p.length >= 5) {
+                        synchronized (RING_LOCK) {
+                            RINGS.put(Integer.parseInt(p[1]), new float[]{
+                                Float.parseFloat(p[2]), Float.parseFloat(p[3]), Float.parseFloat(p[4])});
+                        }
                     } else if (c.equals("SCR") && p.length >= 4) {
                         scrRot = Integer.parseInt(p[1]);
                         scrW = Integer.parseInt(p[2]);
@@ -382,7 +549,11 @@ public final class InputServer {
             }
         } catch (Throwable ignored) {
         } finally {
-            stopAll();
+            if (isSub) {
+                if (evtOut != null) evtOut = null;
+            } else {
+                stopAll();
+            }
             try {
                 s.close();
             } catch (Throwable ignored) {
@@ -587,6 +758,7 @@ public final class InputServer {
         for (Inj j : INJS) sb.append(j.name).append('/').append(j.arity).append(' ');
         sb.append("ok=").append(okCount).append(" hata=").append(failCount).append(" kabuk=").append(useShell());
         sb.append(" ev=").append(evReady ? evPath : "kapali:" + evPath);
+        sb.append(" izleme=").append(evObs ? "acik" : "kapali");
         sb.append(" mod=").append(injMode).append(" ekran=").append(scrRot).append('/').append(scrW).append('x').append(scrH);
         sb.append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append(" kullanim=").append(useEv() ? "evdev" : "sistem");
         sb.append(" son=").append(lastErr.replace('\n', ' '));
