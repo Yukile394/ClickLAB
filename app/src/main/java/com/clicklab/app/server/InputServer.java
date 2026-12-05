@@ -114,9 +114,27 @@ public final class InputServer {
             final int port = Integer.parseInt(args[0]);
             final String token = args[1];
             initInjector();
-            ServerSocket ss = new ServerSocket();
-            ss.setReuseAddress(true);
-            ss.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8);
+            if (INJS.isEmpty()) System.err.println("Enjeksiyon yolu yok: " + lastErr);
+            ServerSocket ss = null;
+            Throwable bindErr = null;
+            // Eski sunucu kapanırken port kısa süre dolu kalabilir: tekrar dene.
+            for (int i = 0; i < 15 && ss == null; i++) {
+                try {
+                    ServerSocket cand = new ServerSocket();
+                    cand.setReuseAddress(true);
+                    cand.bind(new java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 8);
+                    ss = cand;
+                } catch (Throwable e) {
+                    bindErr = e;
+                    sleepNanos(400000000L);
+                }
+            }
+            if (ss == null) {
+                System.err.println("Port " + port + " baglanamadi: " + bindErr);
+                System.exit(1);
+                return;
+            }
+            System.out.println("InputServer hazir port=" + port + " yol=" + INJS.size());
             while (true) {
                 final Socket s = ss.accept();
                 Thread t = new Thread(new Runnable() {
@@ -129,6 +147,7 @@ public final class InputServer {
                 t.start();
             }
         } catch (Throwable t) {
+            t.printStackTrace();
             System.exit(1);
         }
     }
