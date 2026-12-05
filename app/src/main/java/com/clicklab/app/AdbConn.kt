@@ -9,6 +9,7 @@ import java.io.File
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
+import java.security.Security
 import java.security.SecureRandom
 import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
@@ -20,6 +21,7 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import org.conscrypt.Conscrypt
 
 /**
  * Telefonun kendi kablosuz hata ayıklama (adbd) hizmetine bağlanan istemci.
@@ -69,6 +71,10 @@ class AdbConn private constructor(private val dir: File) : AbsAdbConnectionManag
         }
         pk = loadedKey!!
         cert = loadedCert!!
+        // libadb'nin TLS eşleme/bağlantısı Conscrypt sağlayıcısını ister (exportKeyingMaterial).
+        try {
+            if (Security.getProvider("Conscrypt") == null) Security.insertProviderAt(Conscrypt.newProvider(), 1)
+        } catch (e: Throwable) { }
     }
 
     override fun getPrivateKey(): PrivateKey = pk

@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import java.io.Closeable
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -276,10 +277,33 @@ class CoreService : Service() {
 
     // ---------- sunucuyu başlatma ----------
 
+    /** Sunucunun çıktısı buraya yazılır; hata olursa nedenini kullanıcıya gösterebilmek için. */
+    private fun serverLogPath(): String? = try {
+        val d = getExternalFilesDir(null)
+        if (d != null) { d.mkdirs(); File(d, "server.log").absolutePath } else null
+    } catch (e: Exception) { null }
+
+    private fun serverLogTail(): String {
+        return try {
+            val p = serverLogPath() ?: return ""
+            val f = File(p)
+            if (!f.exists()) return ""
+            val lines = f.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+            lines.takeLast(3).joinToString(" | ").take(220)
+        } catch (e: Throwable) { "" }
+    }
+
     private fun serverCommand(): String {
         val apk = applicationInfo.sourceDir
-        return "CLASSPATH='$apk' nohup app_process /system/bin --nice-name=clicklab_server " +
-            "com.clicklab.app.server.InputServer ${ServerClient.PORT} ${store.token()} >/dev/null 2>&1 &"
+        val log = serverLogPath() ?: "/dev/null"
+        // 1) Eski/yarım kalmış sunucu portu tutuyorsa (örn. uygulama yeniden kurulup token değiştiyse) kapat.
+        // 2) Günlük dosyası açılamazsa /dev/null'a düş (yoksa komut hiç çalışmaz).
+        // 3) setsid + nohup: ADB oturumu kapanınca sunucu da ölmesin.
+        return "for p in \$(pidof clicklab_server 2>/dev/null); do kill \$p 2>/dev/null; done; sleep 0.4; " +
+            "LOG='$log'; ( : > \"\$LOG\" ) 2>/dev/null || LOG=/dev/null; " +
+            "S=''; command -v setsid >/dev/null 2>&1 && S=setsid; " +
+            "CLASSPATH='$apk' nohup \$S app_process /system/bin --nice-name=clicklab_server " +
+            "com.clicklab.app.server.InputServer ${ServerClient.PORT} ${store.token()} >\"\$LOG\" 2>&1 &"
     }
 
     /** Sunucu zaten çalışıyorsa true. Eski sürümse kapatılır, false döner. */
@@ -295,10 +319,25 @@ class CoreService : Service() {
         return found
     }
 
+    private class PairingLostException : Exception("Eşleme geçersiz oldu. 3. adımdan ClickLab'ı yeniden eşle.")
+
+    private fun isPairingRequired(t: Throwable?): Boolean {
+        var c: Throwable? = t
+        var depth = 0
+        while (c != null && depth < 6) {
+            if (c.javaClass.simpleName.contains("PairingRequired", true)) return true
+            if (c.message?.contains("pairing is required", true) == true) return true
+            c = c.cause
+            depth++
+        }
+        return false
+    }
+
     /** ADB (veya Shizuku) ile InputServer'ı başlatır. Bloklar: arka plan thread'inde çağır. */
     private fun activate(viaShizuku: Boolean) {
         Hub.status = "ClickLab başlatılıyor…"
         Hub.changed()
+        var cleanup: (() -> Unit)? = null
         try {
             if (serverUp()) {
                 finishActive()
@@ -308,20 +347,32 @@ class CoreService : Service() {
             if (viaShizuku) {
                 startViaShizuku()
             } else {
-                startViaAdb()
+                cleanup = startViaAdb()
             }
             var ok = false
-            for (i in 0 until 20) {
+            for (i in 0 until 25) {
                 if (serverUp()) { ok = true; break }
                 Thread.sleep(400)
             }
-            if (!ok) throw IllegalStateException("Sunucu başlamadı")
+            if (!ok) {
+                val tail = serverLogTail()
+                throw IllegalStateException("Sunucu başlamadı" + if (tail.isNotEmpty()) " ($tail)" else "")
+            }
             finishActive()
         } catch (t: Throwable) {
+            var msg = t.message ?: t.javaClass.simpleName
+            if (t is PairingLostException || isPairingRequired(t)) {
+                // adbd bu telefonun anahtarını artık tanımıyor: eşleme bayrağını düşür, UI 3. adımı tekrar açsın.
+                store.setPaired(false)
+                AdbConn.reset(this)
+                msg = "Eşleme geçersiz oldu. 3. adımdan ClickLab'ı yeniden eşle."
+            }
             Hub.active = false
-            Hub.status = "Başlatılamadı: " + (t.message ?: t.javaClass.simpleName)
-            postPair("ClickLab başlatılamadı", "Wi-Fi ve Kablosuz hata ayıklama açık olmalı. " + (t.message ?: ""), false)
+            Hub.status = "Başlatılamadı: $msg"
+            postPair("ClickLab başlatılamadı", "Wi-Fi ve Kablosuz hata ayıklama açık olmalı. $msg", false)
             Hub.changed()
+        } finally {
+            try { cleanup?.invoke() } catch (e: Throwable) { }
         }
     }
 
@@ -333,16 +384,38 @@ class CoreService : Service() {
         Hub.changed()
     }
 
-    private fun startViaAdb() {
+    /** Sunucuyu ADB ile başlatır. Dönen işlev bağlantıyı kapatır; sunucu ayağa kalkana kadar çağrılmamalı. */
+    private fun startViaAdb(): () -> Unit {
         val m = AdbConn.get(this)
-        val port = findConnectPort(9000)
-        if (port <= 0) throw IllegalStateException("Kablosuz hata ayıklama kapalı olabilir")
-        val rc: Any? = m.connect("127.0.0.1", port)
-        if (rc == false) throw IllegalStateException("ADB bağlantısı kurulamadı (yeniden eşle)")
+        var connected = false
+        var last: Throwable? = null
+        for (attempt in 0 until 3) {
+            val port = findConnectPort(if (attempt == 0) 9000L else 4000L)
+            if (port <= 0) {
+                last = IllegalStateException("Kablosuz hata ayıklama kapalı olabilir")
+                continue
+            }
+            try {
+                val rc: Any? = m.connect("127.0.0.1", port)
+                if (rc == false) throw IllegalStateException("ADB bağlantısı kurulamadı (yeniden eşle)")
+                connected = true
+                break
+            } catch (t: Throwable) {
+                last = t
+                try { (m as? Closeable)?.close() } catch (e: Throwable) { }
+                try { Thread.sleep(700) } catch (e: InterruptedException) { }
+            }
+        }
+        if (!connected) {
+            val l = last
+            if (isPairingRequired(l)) throw PairingLostException()
+            throw (l ?: IllegalStateException("ADB bağlantısı kurulamadı"))
+        }
         val st = m.openStream("shell:" + serverCommand())
-        try { Thread.sleep(900) } catch (e: InterruptedException) { }
-        try { (st as? Closeable)?.close() } catch (e: Throwable) { }
-        try { (m as? Closeable)?.close() } catch (e: Throwable) { }
+        return {
+            try { (st as? Closeable)?.close() } catch (e: Throwable) { }
+            try { (m as? Closeable)?.close() } catch (e: Throwable) { }
+        }
     }
 
     private fun startViaShizuku() {
