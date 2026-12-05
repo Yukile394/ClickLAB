@@ -80,7 +80,10 @@ public final class InputServer {
         @Override
         public void run() {
             long period = 1000000000L / Math.max(1, cps);
-            long hold = Math.min(12000000L, period / 2);
+            // Oyun dokunuşu kare başına okur: çok kısa basış kaçırılır. En az 16 ms bas, periyodun içinde kal.
+            long hold = Math.max(16000000L, period / 2);
+            hold = Math.min(hold, period - 6000000L);
+            if (hold < 4000000L) hold = 4000000L;
             long next = System.nanoTime();
             while (!stop) {
                 if (useShell()) {
@@ -112,6 +115,7 @@ public final class InputServer {
     private static FileOutputStream evOut;
     private static boolean evReady = false;
     private static String evPath = "";
+    private static String evNote = "";
     private static int evMaxX = 0, evMaxY = 0, evMaxSlot = -1, evMaxPress = 0, evMaxMajor = 0;
     private static int evTrack = 0;
     private static volatile int injMode = 0; // 0 otomatik, 1 sistem, 2 dokunmatik
@@ -123,49 +127,64 @@ public final class InputServer {
         boolean direct;
     }
 
-    private static void initEvdev() {
-        try {
-            Process pr = Runtime.getRuntime().exec(new String[]{"getevent", "-pl"});
-            BufferedReader br = new BufferedReader(new InputStreamReader(pr.getInputStream()));
-            ArrayList<EvCand> list = new ArrayList<EvCand>();
-            EvCand cur = null;
-            Pattern abs = Pattern.compile("(ABS_MT_[A-Z_]+|\\b[0-9a-fA-F]{4}\\b)\\s*:\\s*value\\s+-?\\d+,\\s*min\\s+-?\\d+,\\s*max\\s+(-?\\d+)");
-            String line;
-            while ((line = br.readLine()) != null) {
-                if (line.startsWith("add device")) {
-                    cur = new EvCand();
-                    int i = line.indexOf(':');
-                    cur.path = i >= 0 ? line.substring(i + 1).trim() : "";
-                    list.add(cur);
-                } else if (cur != null) {
-                    if (line.contains("INPUT_PROP_DIRECT")) cur.direct = true;
-                    Matcher m = abs.matcher(line);
-                    if (m.find()) {
-                        String n = m.group(1).toUpperCase();
-                        int mx = Integer.parseInt(m.group(2));
-                        if (n.equals("ABS_MT_SLOT") || n.equals("002F")) cur.slot = mx;
-                        else if (n.equals("ABS_MT_POSITION_X") || n.equals("0035")) cur.x = mx;
-                        else if (n.equals("ABS_MT_POSITION_Y") || n.equals("0036")) cur.y = mx;
-                        else if (n.equals("ABS_MT_PRESSURE") || n.equals("003A")) cur.press = mx;
-                        else if (n.equals("ABS_MT_TOUCH_MAJOR") || n.equals("0030")) cur.major = mx;
-                    }
+    private static EvCand scanDevices(String flags) throws Exception {
+        Process pr = Runtime.getRuntime().exec(new String[]{"getevent", flags});
+        BufferedReader br = new BufferedReader(new InputStreamReader(pr.getInputStream()));
+        ArrayList<EvCand> list = new ArrayList<EvCand>();
+        EvCand cur = null;
+        Pattern abs = Pattern.compile("(ABS_MT_[A-Z_]+|\\b[0-9a-fA-F]{4}\\b)\\s*:\\s*value\\s+-?\\d+,\\s*min\\s+-?\\d+,\\s*max\\s+(-?\\d+)");
+        String line;
+        while ((line = br.readLine()) != null) {
+            if (line.startsWith("add device")) {
+                cur = new EvCand();
+                int i = line.indexOf(':');
+                cur.path = i >= 0 ? line.substring(i + 1).trim() : "";
+                list.add(cur);
+            } else if (cur != null) {
+                if (line.contains("INPUT_PROP_DIRECT")) cur.direct = true;
+                Matcher m = abs.matcher(line);
+                if (m.find()) {
+                    String n = m.group(1).toUpperCase();
+                    int mx = Integer.parseInt(m.group(2));
+                    if (n.equals("ABS_MT_SLOT") || n.equals("002F")) cur.slot = mx;
+                    else if (n.equals("ABS_MT_POSITION_X") || n.equals("0035")) cur.x = mx;
+                    else if (n.equals("ABS_MT_POSITION_Y") || n.equals("0036")) cur.y = mx;
+                    else if (n.equals("ABS_MT_PRESSURE") || n.equals("003A")) cur.press = mx;
+                    else if (n.equals("ABS_MT_TOUCH_MAJOR") || n.equals("0030")) cur.major = mx;
                 }
             }
-            try { pr.destroy(); } catch (Throwable ignored) { }
+        }
+        try { pr.destroy(); } catch (Throwable ignored) { }
+        EvCand best = null;
+        for (EvCand c : list) {
+            if (c.path == null || c.path.length() == 0 || c.x <= 0 || c.y <= 0 || c.slot < 2) continue;
+            if (best == null || (c.direct && !best.direct) ||
+                    (c.direct == best.direct && (long) c.x * c.y > (long) best.x * best.y)) best = c;
+        }
+        return best;
+    }
+
+    private static void initEvdev() {
+        try {
             EvCand best = null;
-            for (EvCand c : list) {
-                if (c.path == null || c.path.length() == 0 || c.x <= 0 || c.y <= 0 || c.slot < 2) continue;
-                if (best == null || (c.direct && !best.direct) ||
-                        (c.direct == best.direct && (long) c.x * c.y > (long) best.x * best.y)) best = c;
+            try { best = scanDevices("-pl"); } catch (Throwable t) { evPath = "getevent-pl:" + t.getClass().getSimpleName(); }
+            if (best == null) {
+                try { best = scanDevices("-p"); } catch (Throwable t) { evPath = "getevent-p:" + t.getClass().getSimpleName(); }
             }
-            if (best == null) { evPath = "yok"; return; }
-            evOut = new FileOutputStream(best.path);
+            if (best == null) { evPath = "dokunmatik-bulunamadi"; return; }
             evPath = best.path;
             evMaxX = best.x;
             evMaxY = best.y;
             evMaxSlot = best.slot;
             evMaxPress = best.press;
             evMaxMajor = best.major;
+            try {
+                evOut = new FileOutputStream(best.path);
+            } catch (Throwable t) {
+                evNote = " yazma:" + t.getClass().getSimpleName();
+                // Yazamasa bile izleme (okuma) çalışabilir.
+                evOut = null;
+            }
             evReady = true;
         } catch (Throwable t) {
             evReady = false;
@@ -174,7 +193,7 @@ public final class InputServer {
     }
 
     private static boolean useEv() {
-        if (injMode == 1 || !evReady || scrW <= 0 || scrH <= 0) return false;
+        if (injMode == 1 || !evReady || evOut == null || scrW <= 0 || scrH <= 0) return false;
         if (injMode == 2) return true;
         return android.os.Build.VERSION.SDK_INT <= 33;
     }
@@ -267,6 +286,7 @@ public final class InputServer {
     private static final HashMap<Integer, Integer> RCOUNT = new HashMap<Integer, Integer>();
     private static volatile OutputStream evtOut;
     private static volatile boolean evObs = false;
+    private static volatile int obsReal = 0, obsHits = 0, obsDrops = 0;
 
     private static void startObserver() {
         if (!evReady || evObs) return;
@@ -364,7 +384,7 @@ public final class InputServer {
                         } else if (code == 0x39) {
                             if (val >= 0) {
                                 trk[cs] = val; down[cs] = true; dirty[cs] = true;
-                                synchronized (EV_LOCK) { own[cs] = EVS.containsValue(cs); }
+                                synchronized (EV_LOCK) { own[cs] = val >= 50000 || EVS.containsValue(cs); }
                             } else {
                                 if (trk[cs] >= 0) { up[cs] = true; dirty[cs] = true; }
                                 trk[cs] = -1;
@@ -381,11 +401,15 @@ public final class InputServer {
                                 dirty[i] = false;
                                 if (down[i]) {
                                     down[i] = false;
-                                    if (!own[i]) bound[i] = obsDown(sx[i], sy[i]);
+                                    if (!own[i]) { obsReal++; bound[i] = obsDown(sx[i], sy[i]); if (bound[i] >= 0) obsHits++; }
                                 }
                                 if (up[i]) {
                                     up[i] = false;
                                     if (!own[i] && bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
+                                    if (own[i]) {
+                                        // Çekirdek kendi enjekte ettiğimiz parmağı biz bırakmadan düşürdüyse say.
+                                        synchronized (EV_LOCK) { if (EVS.containsValue(i)) obsDrops++; }
+                                    }
                                     own[i] = false;
                                 }
                             }
@@ -757,8 +781,9 @@ public final class InputServer {
         StringBuilder sb = new StringBuilder("DIAG v").append(VERSION).append(" yol=");
         for (Inj j : INJS) sb.append(j.name).append('/').append(j.arity).append(' ');
         sb.append("ok=").append(okCount).append(" hata=").append(failCount).append(" kabuk=").append(useShell());
-        sb.append(" ev=").append(evReady ? evPath : "kapali:" + evPath);
+        sb.append(" ev=").append(evReady ? evPath + evNote : "kapali:" + evPath);
         sb.append(" izleme=").append(evObs ? "acik" : "kapali");
+        sb.append(" gercek=").append(obsReal).append(" halkaya=").append(obsHits).append(" dusen=").append(obsDrops);
         sb.append(" mod=").append(injMode).append(" ekran=").append(scrRot).append('/').append(scrW).append('x').append(scrH);
         sb.append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append(" kullanim=").append(useEv() ? "evdev" : "sistem");
         sb.append(" son=").append(lastErr.replace('\n', ' '));
