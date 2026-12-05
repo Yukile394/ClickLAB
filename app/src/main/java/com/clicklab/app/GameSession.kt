@@ -662,8 +662,11 @@ class GameSession(
         if (km.tetiks.size >= Keymap.MAX_TETIK) { toast("En fazla ${Keymap.MAX_TETIK} tetik."); return }
         val id = km.nextTetikId()
         val n = km.tetiks.size % 5
-        val t = Tetik(id, "Tetik $id", TMode.SERI, 25, 0.78f - n * 0.04f, 0.3f + n * 0.06f, 0.09f, km.macros.firstOrNull()?.id ?: -1)
+        val hadRing = km.macros.any { it.hasRing }
+        val t = Tetik(id, "Tetik $id", TMode.SERI, 25, 0.78f - n * 0.04f, 0.3f + n * 0.06f, 0.09f, km.macros.firstOrNull { it.hasRing }?.id ?: -1)
         km.tetiks.add(t)
+        km.sanitize() // halka yoksa otomatik oluşturur ve tetiğe bağlar
+        if (!hadRing) toast("Halka eklendi: halkayı basılı tut, dokunma noktasına otomatik basar.")
         selectedKey = "t$id"
         rebuildElements()
         showTetik(t, true)
@@ -958,9 +961,6 @@ class GameSession(
         val cur = km.macroById(viewId) ?: km.macros.firstOrNull()
         if (ctx != null) {
             val chips = hbox()
-            val none = CButton(svc, "Yok", ctx.macro == -1, 12f)
-            none.setOnClickListener { ctx.macro = -1; refreshEls(); showMacroList(ctx, left, -1) }
-            chips.addView(none, lp(wrap(), dp(38), 0f, 0, 0, 6, 0))
             for (m in km.macros) {
                 val b = CButton(svc, "M${m.id}", ctx.macro == m.id, 12f)
                 b.setOnClickListener { ctx.macro = m.id; refreshEls(); showMacroList(ctx, left, m.id) }
