@@ -71,6 +71,10 @@ class Store(context: Context) {
     fun injMode(): Int = prefs.getInt("inj_mode", 0)
     fun setInjMode(v: Int) = prefs.edit().putInt("inj_mode", v).apply()
 
+    /** Oyun sırasında halka/nokta saydamlığı (%). */
+    fun opacity(): Int = prefs.getInt("opacity", 60).coerceIn(10, 100)
+    fun setOpacity(v: Int) = prefs.edit().putInt("opacity", v).apply()
+
     fun batterySeen(): Boolean = prefs.getBoolean("battery_seen", false)
     fun setBatterySeen() = prefs.edit().putBoolean("battery_seen", true).apply()
 }

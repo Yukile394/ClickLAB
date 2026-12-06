@@ -124,6 +124,7 @@ class GameSession(
 
     fun destroy() {
         shown = false
+        cmd.send("GRAB 0")
         evt?.stop()
         evt = null
         hideAll()
@@ -166,6 +167,35 @@ class GameSession(
         }
     }
 
+    private var hbOn = false
+    private val hbRun = object : Runnable {
+        override fun run() {
+            if (shown && !editing && observe) {
+                cmd.send("GRAB 1") // aynı zamanda nabız: sunucu uygulama susarsa yakalamayı bırakır
+                handler.postDelayed(this, 1000)
+            } else {
+                hbOn = false
+            }
+        }
+    }
+
+    /**
+     * Oyun sırasında dokunmatiği sunucuya yakalatır (JITTR yöntemi): sunucu tüm parmakları okur,
+     * halkaya denk gelenleri oyuna iletmez, diğerlerini tek tutarlı akışla Android'e geri verir.
+     * Düzenleme/menüde ve oyun dışında yakalama kapalıdır.
+     */
+    private fun syncGrab() {
+        if (shown && !editing && observe) {
+            cmd.send("GRAB 1")
+            if (!hbOn) {
+                hbOn = true
+                handler.postDelayed(hbRun, 1000)
+            }
+        } else {
+            cmd.send("GRAB 0")
+        }
+    }
+
     private fun startEvents() {
         if (evt != null) return
         val c = EventClient(store.token(), { ok ->
@@ -175,6 +205,7 @@ class GameSession(
                     refreshEls()
                 }
                 if (ok) sendRings()
+                syncGrab()
             }
         }, { line ->
             handler.post { onRingEvent(line) }
@@ -208,6 +239,7 @@ class GameSession(
     private fun showAll() {
         startEvents()
         sendScreen()
+        handler.post { syncGrab() }
         if (editing) {
             showBar()
         } else {
@@ -217,6 +249,7 @@ class GameSession(
     }
 
     private fun hideAll() {
+        cmd.send("GRAB 0")
         cmd.send("RINGCLR")
         for (e in els) removeWin(e)
         els.clear()
@@ -349,10 +382,10 @@ class GameSession(
             if (faint) return
             val cx = pad + rPx
             val cy = pad + rPx
-            val a = if (edit) 255 else if (isRing || ref) 45 else 150
+            val a = if (edit) 255 else (store.opacity() * 255 / 100)
             val refPoint = ref && !isRing
             if (!refPoint) {
-                fill.color = Color.argb(if (firing) 120 else if (edit) 70 else if (isRing) 0 else 38, 232, 51, 74)
+                fill.color = Color.argb(if (firing) 140 else if (edit) 70 else (a * 0.14f).toInt(), 232, 51, 74)
                 c.drawCircle(cx, cy, rPx, fill)
                 line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 70, 95)
                 line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
@@ -441,7 +474,7 @@ class GameSession(
             if (below.isNotEmpty() && !refPoint) {
                 txt.textSize = dp(12).toFloat()
                 txt.letterSpacing = 0.2f
-                txt.color = Color.argb(if (edit) 230 else 170, 235, 230, 255)
+                txt.color = Color.argb(if (edit) 230 else (a * 0.85f).toInt(), 235, 230, 255)
                 c.drawText(below, cx, cy + rPx + dp(20), txt)
             }
             if (edit && !refPoint) {
@@ -768,6 +801,7 @@ class GameSession(
 
     private fun enterEdit() {
         editing = true
+        cmd.send("GRAB 0")
         backup = km.toJson()
         selectedKey = ""
         fab?.let { removeWin(it) }
@@ -793,6 +827,7 @@ class GameSession(
         counter = null
         addFab()
         rebuildElements()
+        syncGrab()
     }
 
     private fun showBar() {
@@ -1071,6 +1106,16 @@ class GameSession(
             tvw("Halka izleme: " + (if (observe) "açık" else "kapalı (eski yöntem)"), 13f, Pal.GRAY),
             lp(match(), wrap(), 0f, 0, 10, 0, 0)
         )
+        fun opLabel(): String = "Saydamlık: %${store.opacity()}"
+        val opBtn = CButton(svc, opLabel(), false, 15f)
+        opBtn.setOnClickListener {
+            val steps = intArrayOf(20, 40, 60, 80, 100)
+            val cur = store.opacity()
+            store.setOpacity(steps.firstOrNull { it > cur } ?: steps[0])
+            opBtn.setLabel(opLabel())
+            refreshEls()
+        }
+        body.addView(opBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
         fun injLabel(): String = "Yöntem: " + when (store.injMode()) { 1 -> "Sistem"; 2 -> "Dokunmatik"; else -> "Otomatik" }
         val injBtn = CButton(svc, injLabel(), false, 15f)
         injBtn.setOnClickListener {
