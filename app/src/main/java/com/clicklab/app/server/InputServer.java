@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 3;
+    static final int VERSION = 4;
 
     private static final class Inj {
         String name;
@@ -193,6 +193,7 @@ public final class InputServer {
     }
 
     private static boolean useEv() {
+        if (gForward) return false;
         if (injMode == 1 || !evReady || evOut == null || scrW <= 0 || scrH <= 0) return false;
         if (injMode == 2) return true;
         return android.os.Build.VERSION.SDK_INT <= 33;
@@ -288,17 +289,225 @@ public final class InputServer {
     private static volatile boolean evObs = false;
     private static volatile int obsReal = 0, obsHits = 0, obsDrops = 0;
 
-    private static void startObserver() {
-        if (!evReady || evObs) return;
-        final String path = evPath;
-        Thread t = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                observeLoop(path);
+    // ---- dokunmatik yakalama (JITTR yöntemi) ----
+    private static volatile boolean gForward = false;
+    private static volatile long lastCmd = System.currentTimeMillis();
+    private static final Object G_LOCK = new Object();
+    private static Thread gThread;
+    private static volatile FileInputStream gIn;
+    private static int fwdFail = 0;
+
+    /**
+     * on=true: dokunmatik panele EVIOCGRAB uygular. Tüm gerçek parmakları biz okuruz; halkaya denk gelenleri
+     * oyuna iletmeyiz, diğerlerini sistem enjeksiyonuyla (tek tutarlı akış olarak) Android'e geri veririz.
+     * Yakalama başarısız olursa yalnızca izleme yapılır (halka dokunuşu oyuna da gider).
+     */
+    static void grab(boolean on) {
+        synchronized (G_LOCK) {
+            if (on) {
+                if (gThread != null && gThread.isAlive()) return;
+                if (!evReady) return;
+                lastCmd = System.currentTimeMillis();
+                final String path = evPath;
+                Thread t = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        touchLoop(path);
+                    }
+                }, "clicklab-touch");
+                t.setDaemon(true);
+                gThread = t;
+                t.start();
+            } else {
+                FileInputStream in = gIn;
+                gThread = null;
+                if (in != null) {
+                    try { in.close(); } catch (Throwable ignored) { }
+                }
             }
-        }, "clicklab-obs");
-        t.setDaemon(true);
-        t.start();
+        }
+    }
+
+    private static boolean tryGrab(FileInputStream in) {
+        try {
+            Class<?> lc = Class.forName("libcore.io.Libcore");
+            Object os = lc.getField("os").get(null);
+            java.io.FileDescriptor fd = in.getFD();
+            final int EVIOCGRAB = 0x40044590;
+            for (java.lang.reflect.Method m : os.getClass().getMethods()) {
+                if (!m.getName().equals("ioctlInt")) continue;
+                Class<?>[] pt = m.getParameterTypes();
+                m.setAccessible(true);
+                if (pt.length == 2) {
+                    m.invoke(os, fd, EVIOCGRAB);
+                    return true;
+                }
+                if (pt.length == 3) {
+                    Object ref = pt[2].getConstructor(int.class).newInstance(1);
+                    m.invoke(os, fd, EVIOCGRAB, ref);
+                    return true;
+                }
+            }
+            lastErr = "grab: ioctlInt yok";
+        } catch (Throwable t) {
+            Throwable c = t.getCause() != null ? t.getCause() : t;
+            lastErr = "grab: " + c;
+        }
+        return false;
+    }
+
+    /** Yakalamadan önce Android'in bildiği tüm parmakları bırak (aksi halde takılı kalan dokunuş enjeksiyonu engeller). */
+    private static void releaseAllContacts() throws java.io.IOException {
+        if (evOut == null) return;
+        int n = evMaxSlot + 1;
+        int[] a = new int[(n * 2 + 1) * 3];
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            a[k++] = 3; a[k++] = 0x2f; a[k++] = i;
+            a[k++] = 3; a[k++] = 0x39; a[k++] = -1;
+        }
+        a[k++] = 0; a[k++] = 0; a[k++] = 0;
+        synchronized (EV_LOCK) { evWrite(a, k / 3); }
+    }
+
+    private static void touchLoop(String path) {
+        FileInputStream in = null;
+        boolean forward = false;
+        int[] bound = null;
+        boolean[] fwd = null;
+        try {
+            in = new FileInputStream(path);
+            gIn = in;
+            evObs = true;
+            if (evOut != null && !INJS.isEmpty() && scrW > 0 && scrH > 0) {
+                try { releaseAllContacts(); } catch (Throwable ignored) { }
+                try { Thread.sleep(40); } catch (InterruptedException ignored) { }
+                forward = tryGrab(in);
+            }
+            fwdFail = 0;
+            gForward = forward;
+            final int sz = android.os.Process.is64Bit() ? 24 : 16;
+            final int n = evMaxSlot + 1;
+            int[] trk = new int[n], sx = new int[n], sy = new int[n];
+            boolean[] dirty = new boolean[n], down = new boolean[n], up = new boolean[n];
+            boolean[] moved = new boolean[n], own = new boolean[n];
+            bound = new int[n];
+            fwd = new boolean[n];
+            java.util.Arrays.fill(trk, -1);
+            java.util.Arrays.fill(bound, -1);
+            String[] mk = new String[n];
+            float[] mx = new float[n], my = new float[n];
+            int cs = 0;
+            byte[] buf = new byte[sz * 64];
+            int have = 0;
+            while (true) {
+                int r = in.read(buf, have, buf.length - have);
+                if (r < 0) break;
+                have += r;
+                int off = 0;
+                while (have - off >= sz) {
+                    ByteBuffer bb = ByteBuffer.wrap(buf, off + sz - 8, 8).order(ByteOrder.LITTLE_ENDIAN);
+                    int type = bb.getShort() & 0xffff;
+                    int code = bb.getShort() & 0xffff;
+                    int val = bb.getInt();
+                    off += sz;
+                    if (type == 3) {
+                        if (code == 0x2f) {
+                            if (val >= 0 && val < n) cs = val;
+                        } else if (code == 0x39) {
+                            if (val >= 0) {
+                                trk[cs] = val; down[cs] = true; dirty[cs] = true;
+                                final boolean fw = forward;
+                                synchronized (EV_LOCK) { own[cs] = !fw && (val >= 50000 || EVS.containsValue(cs)); }
+                            } else {
+                                if (trk[cs] >= 0) { up[cs] = true; dirty[cs] = true; }
+                                trk[cs] = -1;
+                            }
+                        } else if (code == 0x35) {
+                            sx[cs] = val;
+                            if (trk[cs] >= 0) { moved[cs] = true; dirty[cs] = true; }
+                        } else if (code == 0x36) {
+                            sy[cs] = val;
+                            if (trk[cs] >= 0) { moved[cs] = true; dirty[cs] = true; }
+                        }
+                    } else if (type == 0) {
+                        if (code == 0) {
+                            int bn = 0;
+                            for (int i = 0; i < n; i++) {
+                                if (!dirty[i]) continue;
+                                dirty[i] = false;
+                                if (down[i]) {
+                                    down[i] = false;
+                                    moved[i] = false;
+                                    if (!own[i]) {
+                                        obsReal++;
+                                        int rid = obsDown(sx[i], sy[i]);
+                                        bound[i] = rid;
+                                        if (rid >= 0) obsHits++;
+                                        if (forward && rid < 0) {
+                                            float[] sp = screenXY(sx[i], sy[i]);
+                                            down("R" + i, sp[0], sp[1]);
+                                            fwd[i] = true;
+                                        }
+                                    }
+                                } else if (moved[i]) {
+                                    moved[i] = false;
+                                    if (forward && fwd[i] && !up[i]) {
+                                        float[] sp = screenXY(sx[i], sy[i]);
+                                        mk[bn] = "R" + i; mx[bn] = sp[0]; my[bn] = sp[1];
+                                        bn++;
+                                    }
+                                }
+                                if (up[i]) {
+                                    up[i] = false;
+                                    moved[i] = false;
+                                    if (!own[i]) {
+                                        if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
+                                        if (fwd[i]) { fwd[i] = false; up("R" + i); }
+                                    } else {
+                                        synchronized (EV_LOCK) { if (EVS.containsValue(i)) obsDrops++; }
+                                    }
+                                    own[i] = false;
+                                }
+                            }
+                            if (bn > 0) moveBatch(mk, mx, my, bn);
+                        } else if (code == 3) { // SYN_DROPPED
+                            for (int i = 0; i < n; i++) {
+                                if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
+                                if (fwd[i]) { fwd[i] = false; up("R" + i); }
+                                trk[i] = -1; dirty[i] = false; down[i] = false; up[i] = false; moved[i] = false; own[i] = false;
+                            }
+                        }
+                    }
+                }
+                if (off < have) System.arraycopy(buf, off, buf, 0, have - off);
+                have -= off;
+            }
+        } catch (Throwable t) {
+            lastErr = "touch: " + t;
+        } finally {
+            // Önce takılı kalan parmakları bırak, sonra cihazı kapat (yakalama kapanırken kendiliğinden biter).
+            if (bound != null) for (int i = 0; i < bound.length; i++) if (bound[i] >= 0) obsUp(bound[i]);
+            if (fwd != null) for (int i = 0; i < fwd.length; i++) if (fwd[i]) up("R" + i);
+            try { if (in != null) in.close(); } catch (Throwable ignored) { }
+            if (gIn == in) {
+                gIn = null;
+                gForward = false;
+                evObs = false;
+            }
+        }
+    }
+
+    static void moveBatch(String[] keys, float[] xs, float[] ys, int n) {
+        synchronized (LOCK) {
+            boolean any = false;
+            for (int i = 0; i < n; i++) {
+                for (Ptr p : PTRS) {
+                    if (p.key.equals(keys[i])) { p.x = xs[i]; p.y = ys[i]; any = true; break; }
+                }
+            }
+            if (any) dispatch(MotionEvent.ACTION_MOVE, SystemClock.uptimeMillis());
+        }
     }
 
     private static float[] screenXY(int rawX, int rawY) {
@@ -351,90 +560,6 @@ public final class InputServer {
         }
     }
 
-    private static void observeLoop(String path) {
-        FileInputStream in = null;
-        int[] bound = null;
-        try {
-            in = new FileInputStream(path);
-            evObs = true;
-            final int sz = android.os.Process.is64Bit() ? 24 : 16;
-            final int n = evMaxSlot + 1;
-            int[] trk = new int[n], sx = new int[n], sy = new int[n];
-            boolean[] dirty = new boolean[n], down = new boolean[n], up = new boolean[n], own = new boolean[n];
-            bound = new int[n];
-            java.util.Arrays.fill(trk, -1);
-            java.util.Arrays.fill(bound, -1);
-            int cs = 0;
-            byte[] buf = new byte[sz * 64];
-            int have = 0;
-            while (true) {
-                int r = in.read(buf, have, buf.length - have);
-                if (r < 0) break;
-                have += r;
-                int off = 0;
-                while (have - off >= sz) {
-                    ByteBuffer bb = ByteBuffer.wrap(buf, off + sz - 8, 8).order(ByteOrder.LITTLE_ENDIAN);
-                    int type = bb.getShort() & 0xffff;
-                    int code = bb.getShort() & 0xffff;
-                    int val = bb.getInt();
-                    off += sz;
-                    if (type == 3) {
-                        if (code == 0x2f) {
-                            if (val >= 0 && val < n) cs = val;
-                        } else if (code == 0x39) {
-                            if (val >= 0) {
-                                trk[cs] = val; down[cs] = true; dirty[cs] = true;
-                                synchronized (EV_LOCK) { own[cs] = val >= 50000 || EVS.containsValue(cs); }
-                            } else {
-                                if (trk[cs] >= 0) { up[cs] = true; dirty[cs] = true; }
-                                trk[cs] = -1;
-                            }
-                        } else if (code == 0x35) {
-                            sx[cs] = val;
-                        } else if (code == 0x36) {
-                            sy[cs] = val;
-                        }
-                    } else if (type == 0) {
-                        if (code == 0) {
-                            for (int i = 0; i < n; i++) {
-                                if (!dirty[i]) continue;
-                                dirty[i] = false;
-                                if (down[i]) {
-                                    down[i] = false;
-                                    if (!own[i]) { obsReal++; bound[i] = obsDown(sx[i], sy[i]); if (bound[i] >= 0) obsHits++; }
-                                }
-                                if (up[i]) {
-                                    up[i] = false;
-                                    if (!own[i] && bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
-                                    if (own[i]) {
-                                        // Çekirdek kendi enjekte ettiğimiz parmağı biz bırakmadan düşürdüyse say.
-                                        synchronized (EV_LOCK) { if (EVS.containsValue(i)) obsDrops++; }
-                                    }
-                                    own[i] = false;
-                                }
-                            }
-                        } else if (code == 3) { // SYN_DROPPED
-                            for (int i = 0; i < n; i++) {
-                                if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
-                                trk[i] = -1; dirty[i] = false; down[i] = false; up[i] = false; own[i] = false;
-                            }
-                        }
-                    }
-                }
-                if (off < have) System.arraycopy(buf, off, buf, 0, have - off);
-                have -= off;
-            }
-        } catch (Throwable t) {
-            lastErr = "obs: " + t;
-        } finally {
-            evObs = false;
-            if (bound != null) {
-                for (int i = 0; i < bound.length; i++) if (bound[i] >= 0) obsUp(bound[i]);
-            }
-            try { if (in != null) in.close(); } catch (Throwable ignored) { }
-        }
-    }
-
     private static void sleepNanos(long n) {
         try {
             Thread.sleep(n / 1000000L, (int) (n % 1000000L));
@@ -453,7 +578,19 @@ public final class InputServer {
             final String token = args[1];
             initInjector();
             initEvdev();
-            startObserver();
+            // Nabız bekçisi: uygulama 3,5 sn susarsa yakalamayı bırak (telefonun dokunmatiği asla kilitli kalmasın).
+            Thread wd = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    while (true) {
+                        try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                        Thread g = gThread;
+                        if (g != null && g.isAlive() && System.currentTimeMillis() - lastCmd > 3500) grab(false);
+                    }
+                }
+            }, "clicklab-wd");
+            wd.setDaemon(true);
+            wd.start();
             if (INJS.isEmpty()) System.err.println("Enjeksiyon yolu yok: " + lastErr);
             ServerSocket ss = null;
             Throwable bindErr = null;
@@ -510,6 +647,7 @@ public final class InputServer {
                 String[] p = line.trim().split("\\s+");
                 if (p.length == 0 || p[0].length() == 0) continue;
                 String c = p[0];
+                lastCmd = System.currentTimeMillis();
                 try {
                     if (c.equals("PING")) {
                         reply(out, "PONG");
@@ -543,7 +681,9 @@ public final class InputServer {
                     } else if (c.equals("SUB")) {
                         isSub = true;
                         evtOut = out;
-                        reply(out, "SUBOK " + (evObs ? 1 : 0));
+                        reply(out, "SUBOK " + (evReady ? 1 : 0));
+                    } else if (c.equals("GRAB") && p.length >= 2) {
+                        grab(p[1].equals("1"));
                     } else if (c.equals("RINGCLR")) {
                         synchronized (RING_LOCK) { RINGS.clear(); RCOUNT.clear(); }
                     } else if (c.equals("RING") && p.length >= 5) {
@@ -576,6 +716,7 @@ public final class InputServer {
             if (isSub) {
                 if (evtOut != null) evtOut = null;
             } else {
+                grab(false);
                 stopAll();
             }
             try {
@@ -752,7 +893,14 @@ public final class InputServer {
         } finally {
             ev.recycle();
         }
-        if (ok) okCount++; else failCount++;
+        if (ok) {
+            okCount++;
+            fwdFail = 0;
+        } else {
+            failCount++;
+            // Dokunmatik yakalıyken enjeksiyon çalışmıyorsa telefon kilitlenir: hemen bırak.
+            if (gForward && ++fwdFail >= 3) grab(false);
+        }
     }
 
     /** Hiçbir enjeksiyon yolu çalışmıyorsa "input" komutuna düşülür. */
@@ -782,7 +930,7 @@ public final class InputServer {
         for (Inj j : INJS) sb.append(j.name).append('/').append(j.arity).append(' ');
         sb.append("ok=").append(okCount).append(" hata=").append(failCount).append(" kabuk=").append(useShell());
         sb.append(" ev=").append(evReady ? evPath + evNote : "kapali:" + evPath);
-        sb.append(" izleme=").append(evObs ? "acik" : "kapali");
+        sb.append(" izleme=").append(evObs ? "acik" : "kapali").append(" yakala=").append(gForward ? "evet" : "hayir");
         sb.append(" gercek=").append(obsReal).append(" halkaya=").append(obsHits).append(" dusen=").append(obsDrops);
         sb.append(" mod=").append(injMode).append(" ekran=").append(scrRot).append('/').append(scrW).append('x').append(scrH);
         sb.append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append(" kullanim=").append(useEv() ? "evdev" : "sistem");
