@@ -81,6 +81,7 @@ class GameSession(
     private var link: View? = null
     private var evt: EventClient? = null
     @Volatile private var observe = false
+    @Volatile private var evtReady = false
     private var emptyCard: View? = null
     private var selectedKey = ""
 
@@ -97,6 +98,7 @@ class GameSession(
         val rot = try { dm.getDisplay(Display.DEFAULT_DISPLAY).rotation } catch (e: Exception) { 0 }
         cmd.send("SCR $rot $screenW $screenH")
         cmd.send("MODE ${store.injMode()}")
+        cmd.send("DEVMODE ${store.devMode()}")
     }
 
     init {
@@ -200,8 +202,10 @@ class GameSession(
         if (evt != null) return
         val c = EventClient(store.token(), { ok ->
             handler.post {
-                if (observe != ok) {
-                    observe = ok
+                evtReady = ok
+                val obs = ok && store.grab()
+                if (observe != obs) {
+                    observe = obs
                     refreshEls()
                 }
                 if (ok) sendRings()
@@ -1047,6 +1051,82 @@ class GameSession(
         return row
     }
 
+    private fun appVer(): String = try {
+        svc.packageManager.getPackageInfo(svc.packageName, 0).versionName ?: "?"
+    } catch (e: Throwable) { "?" }
+
+    /** Tanılama: tam metin (kısaltılmadan) + kopyala + dokunma testi. */
+    private fun showDiag() {
+        sendScreen()
+        cmd.request("DIAG") { resp ->
+            handler.post { renderDiag(resp ?: "Sunucuya ulaşılamadı") }
+        }
+    }
+
+    private fun renderDiag(text: String) {
+        val left = (fabP?.x ?: 0) >= screenW / 2
+        val full = text + "\nuygulama=v" + appVer() + " ekran=${screenW}x${screenH} yakalama=" +
+            (if (observe) "acik" else "kapali") + " saydamlik=" + store.opacity()
+        val body = vbox()
+        val head = hbox()
+        head.addView(tvw("Tanılama", 22f))
+        head.addView(View(svc), LinearLayout.LayoutParams(0, 1, 1f))
+        head.addView(closeGlyph())
+        body.addView(head)
+        body.addView(tvw(full, 12f, Pal.GRAY), lp(match(), wrap(), 0f, 0, 10, 0, 0))
+        val copy = CButton(svc, "Kopyala", true, 15f)
+        copy.setOnClickListener {
+            val cm = svc.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("ClickLab", full))
+            toast("Kopyalandı. Bana yapıştır.")
+        }
+        body.addView(copy, lp(match(), dp(52), 0f, 0, 14, 0, 0))
+        val test = CButton(svc, "Dokunma testi", false, 15f)
+        test.setOnClickListener { runTouchTest() }
+        body.addView(test, lp(match(), dp(48), 0f, 0, 10, 0, 0))
+        val back = CButton(svc, "Geri", false, 15f)
+        back.setOnClickListener { showMenu() }
+        setSheet(left, page(left, body, back))
+    }
+
+    /** Ekranın ortasında kendi pencerem var; sunucu oraya sahte dokunuş gönderir. Ulaşırsa enjeksiyon çalışıyor demektir. */
+    private inner class TestView : View(svc) {
+        var hits = 0
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(c: Canvas) {
+            p.style = Paint.Style.FILL
+            p.color = if (hits > 0) Color.argb(235, 40, 170, 80) else Color.argb(235, 232, 51, 74)
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), p)
+            p.color = Color.WHITE
+            p.textSize = dp(20).toFloat()
+            p.textAlign = Paint.Align.CENTER
+            c.drawText(if (hits > 0) "ULAŞTI ($hits)" else "TEST", width / 2f, height / 2f, p)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                hits++
+                invalidate()
+            }
+            return true
+        }
+    }
+
+    private fun runTouchTest() {
+        closeSheet()
+        val w = dp(240)
+        val h = dp(150)
+        val x = (screenW - w) / 2
+        val y = (screenH - h) / 2
+        val tv = TestView()
+        if (!addWin(tv, params(w, h, x, y))) { toast("Test penceresi açılamadı"); return }
+        handler.postDelayed({ cmd.send("TESTTAP ${x + w / 2} ${y + h / 2}") }, 400)
+        handler.postDelayed({
+            toast(if (tv.hits > 0) "Test: sahte dokunuş ULAŞTI (enjeksiyon çalışıyor)" else "Test: sahte dokunuş ULAŞMADI")
+        }, 1500)
+        handler.postDelayed({ removeWin(tv) }, 4500)
+    }
+
     private fun closeGlyph(): GlyphView {
         val g = glyph(G.CLOSE, 36, Color.WHITE)
         g.setOnClickListener { closeSheet(); selectedKey = ""; refreshEls() }
@@ -1103,7 +1183,7 @@ class GameSession(
         }
 
         body.addView(
-            tvw("Halka izleme: " + (if (observe) "açık" else "kapalı (eski yöntem)"), 13f, Pal.GRAY),
+            tvw("Dokunmatik yakalama: " + (if (observe) "açık" else "kapalı"), 13f, Pal.GRAY),
             lp(match(), wrap(), 0f, 0, 10, 0, 0)
         )
         fun opLabel(): String = "Saydamlık: %${store.opacity()}"
@@ -1116,6 +1196,16 @@ class GameSession(
             refreshEls()
         }
         body.addView(opBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
+        fun grabLabel(): String = "Yakalama (deneysel): " + if (store.grab()) "Açık" else "Kapalı"
+        val grabBtn = CButton(svc, grabLabel(), false, 15f)
+        grabBtn.setOnClickListener {
+            store.setGrab(!store.grab())
+            observe = evtReady && store.grab()
+            refreshEls()
+            syncGrab()
+            grabBtn.setLabel(grabLabel())
+        }
+        body.addView(grabBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
         fun injLabel(): String = "Yöntem: " + when (store.injMode()) { 1 -> "Sistem"; 2 -> "Dokunmatik"; else -> "Otomatik" }
         val injBtn = CButton(svc, injLabel(), false, 15f)
         injBtn.setOnClickListener {
@@ -1125,11 +1215,17 @@ class GameSession(
         }
         body.addView(injBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
 
-        val diagBtn = CButton(svc, "Tanılama", false, 15f)
-        diagBtn.setOnClickListener {
-            sendScreen()
-            cmd.request("DIAG") { resp -> handler.post { toast(resp ?: "Sunucuya ulaşılamadı") } }
+        fun devLabel(): String = "Cihaz kimliği: " + if (store.devMode() == 1) "Gerçek" else "Sanal"
+        val devBtn = CButton(svc, devLabel(), false, 15f)
+        devBtn.setOnClickListener {
+            store.setDevMode(if (store.devMode() == 1) 0 else 1)
+            cmd.send("DEVMODE ${store.devMode()}")
+            devBtn.setLabel(devLabel())
         }
+        body.addView(devBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
+
+        val diagBtn = CButton(svc, "Tanılama", false, 15f)
+        diagBtn.setOnClickListener { showDiag() }
         body.addView(diagBtn, lp(match(), dp(48), 0f, 0, 10, 0, 0))
 
         val exit = CButton(svc, "Oturumu kapat", false, 15f)

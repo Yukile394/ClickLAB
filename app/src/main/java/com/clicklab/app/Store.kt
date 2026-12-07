@@ -68,12 +68,20 @@ class Store(context: Context) {
     fun setPaired(v: Boolean) = prefs.edit().putBoolean("paired", v).apply()
 
     /** Tıklama yöntemi: 0 otomatik, 1 sistem, 2 dokunmatik (evdev). */
-    fun injMode(): Int = prefs.getInt("inj_mode", 0)
+    fun injMode(): Int = prefs.getInt("inj_mode", 1)
     fun setInjMode(v: Int) = prefs.edit().putInt("inj_mode", v).apply()
 
     /** Oyun sırasında halka/nokta saydamlığı (%). */
     fun opacity(): Int = prefs.getInt("opacity", 60).coerceIn(10, 100)
     fun setOpacity(v: Int) = prefs.edit().putInt("opacity", v).apply()
+
+    /** Deneysel: dokunmatiği yakalama (JITTR yöntemi). Varsayılan KAPALI. */
+    fun grab(): Boolean = prefs.getBoolean("grab", false)
+    fun setGrab(v: Boolean) = prefs.edit().putBoolean("grab", v).apply()
+
+    /** Enjekte dokunuşun cihaz kimliği: 0 sanal (-1), 1 gerçek dokunmatik. */
+    fun devMode(): Int = prefs.getInt("dev_mode", 0)
+    fun setDevMode(v: Int) = prefs.edit().putInt("dev_mode", v).apply()
 
     fun batterySeen(): Boolean = prefs.getBoolean("battery_seen", false)
     fun setBatterySeen() = prefs.edit().putBoolean("battery_seen", true).apply()
