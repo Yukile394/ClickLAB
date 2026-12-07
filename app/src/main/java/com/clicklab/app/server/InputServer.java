@@ -119,6 +119,8 @@ public final class InputServer {
     private static int evMaxX = 0, evMaxY = 0, evMaxSlot = -1, evMaxPress = 0, evMaxMajor = 0;
     private static int evTrack = 0;
     private static volatile int injMode = 0; // 0 otomatik, 1 sistem, 2 dokunmatik
+    private static volatile int devMode = 0; // 0 sanal cihaz (-1), 1 gerçek dokunmatiğin kimliği
+    private static volatile int realDev = -2; // -2: henüz aranmadı
     private static volatile int scrRot = 0, scrW = 0, scrH = 0;
 
     private static final class EvCand {
@@ -682,6 +684,19 @@ public final class InputServer {
                         isSub = true;
                         evtOut = out;
                         reply(out, "SUBOK " + (evReady ? 1 : 0));
+                    } else if (c.equals("DEVMODE") && p.length >= 2) {
+                        devMode = Integer.parseInt(p[1]);
+                    } else if (c.equals("TESTTAP") && p.length >= 3) {
+                        final float tx = Float.parseFloat(p[1]);
+                        final float ty = Float.parseFloat(p[2]);
+                        POOL.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                down("TEST", tx, ty);
+                                sleepNanos(60000000L);
+                                up("TEST");
+                            }
+                        });
                     } else if (c.equals("GRAB") && p.length >= 2) {
                         grab(p[1].equals("1"));
                     } else if (c.equals("RINGCLR")) {
@@ -777,8 +792,10 @@ public final class InputServer {
 
     // ---------- enjeksiyon ----------
 
+    // Gerçek parmaklar 0..7 numaralarını kullanır; enjekte ettiğimiz parmaklar 8'den başlar
+    // (aynı numara olursa oyun joystick parmağını enjekte edilen dokunuşla karıştırıp bırakıyordu).
     private static int freeId() {
-        for (int i = 0; i < 10; i++) {
+        for (int i = 8; i < 16; i++) {
             boolean used = false;
             for (Ptr p : PTRS) {
                 if (p.id == i) {
@@ -788,7 +805,7 @@ public final class InputServer {
             }
             if (!used) return i;
         }
-        return 9;
+        return 15;
     }
 
     static void down(String key, float x, float y) {
@@ -854,6 +871,26 @@ public final class InputServer {
         }
     }
 
+    private static int findRealDev() {
+        try {
+            int[] ids = InputDevice.getDeviceIds();
+            for (int id : ids) {
+                InputDevice d = InputDevice.getDevice(id);
+                if (d == null) continue;
+                if ((d.getSources() & InputDevice.SOURCE_TOUCHSCREEN) == InputDevice.SOURCE_TOUCHSCREEN && !d.isVirtual()) return id;
+            }
+        } catch (Throwable t) {
+            lastErr = "dev: " + t;
+        }
+        return -1;
+    }
+
+    private static int devIdForInject() {
+        if (devMode != 1) return -1;
+        if (realDev == -2) realDev = findRealDev();
+        return realDev >= 0 ? realDev : -1;
+    }
+
     private static void dispatch(int action, long now) {
         int n = PTRS.size();
         MotionEvent.PointerProperties[] pp = new MotionEvent.PointerProperties[n];
@@ -869,7 +906,7 @@ public final class InputServer {
             pc[i].pressure = 1f;
             pc[i].size = 1f;
         }
-        MotionEvent ev = MotionEvent.obtain(downTime, now, action, n, pp, pc, 0, 0, 1f, 1f, -1, 0,
+        MotionEvent ev = MotionEvent.obtain(downTime, now, action, n, pp, pc, 0, 0, 1f, 1f, devIdForInject(), 0,
                 InputDevice.SOURCE_TOUCHSCREEN, 0);
         boolean ok = false;
         try {
@@ -932,6 +969,7 @@ public final class InputServer {
         sb.append(" ev=").append(evReady ? evPath + evNote : "kapali:" + evPath);
         sb.append(" izleme=").append(evObs ? "acik" : "kapali").append(" yakala=").append(gForward ? "evet" : "hayir");
         sb.append(" gercek=").append(obsReal).append(" halkaya=").append(obsHits).append(" dusen=").append(obsDrops);
+        sb.append(" cihaz=").append(devMode == 1 ? "gercek(" + (realDev == -2 ? "?" : String.valueOf(realDev)) + ")" : "sanal");
         sb.append(" mod=").append(injMode).append(" ekran=").append(scrRot).append('/').append(scrW).append('x').append(scrH);
         sb.append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append(" kullanim=").append(useEv() ? "evdev" : "sistem");
         sb.append(" son=").append(lastErr.replace('\n', ' '));
