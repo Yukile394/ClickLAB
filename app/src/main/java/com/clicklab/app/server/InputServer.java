@@ -381,13 +381,11 @@ public final class InputServer {
             in = new FileInputStream(path);
             gIn = in;
             evObs = true;
-            if (evOut != null && !INJS.isEmpty() && scrW > 0 && scrH > 0) {
-                try { releaseAllContacts(); } catch (Throwable ignored) { }
-                try { Thread.sleep(40); } catch (InterruptedException ignored) { }
-                forward = tryGrab(in);
-            }
+            // Yazma izni olmasa da yakalama çalışır (EVIOCGRAB okuma tanıtıcısıyla yapılır). Yakalamayı parmak
+            // yokken başlatırız: böylece Android'in bildiği takılı bir parmak kalmaz. İlk dokunuş serbest geçer.
+            boolean wantGrab = !INJS.isEmpty() && scrW > 0 && scrH > 0;
             fwdFail = 0;
-            gForward = forward;
+            gForward = false;
             final int sz = android.os.Process.is64Bit() ? 24 : 16;
             final int n = evMaxSlot + 1;
             int[] trk = new int[n], sx = new int[n], sy = new int[n];
@@ -435,6 +433,7 @@ public final class InputServer {
                     } else if (type == 0) {
                         if (code == 0) {
                             int bn = 0;
+                            boolean frameUp = false;
                             for (int i = 0; i < n; i++) {
                                 if (!dirty[i]) continue;
                                 dirty[i] = false;
@@ -463,6 +462,7 @@ public final class InputServer {
                                 if (up[i]) {
                                     up[i] = false;
                                     moved[i] = false;
+                                    frameUp = true;
                                     if (!own[i]) {
                                         if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
                                         if (fwd[i]) { fwd[i] = false; up("R" + i); }
@@ -473,6 +473,16 @@ public final class InputServer {
                                 }
                             }
                             if (bn > 0) moveBatch(mk, mx, my, bn);
+                            if (wantGrab && !forward && frameUp) {
+                                boolean idle = true;
+                                for (int i = 0; i < n; i++) if (trk[i] >= 0) { idle = false; break; }
+                                if (idle) {
+                                    wantGrab = false;
+                                    forward = tryGrab(in);
+                                    fwdFail = 0;
+                                    gForward = forward;
+                                }
+                            }
                         } else if (code == 3) { // SYN_DROPPED
                             for (int i = 0; i < n; i++) {
                                 if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
@@ -795,7 +805,8 @@ public final class InputServer {
     // Gerçek parmaklar 0..7 numaralarını kullanır; enjekte ettiğimiz parmaklar 8'den başlar
     // (aynı numara olursa oyun joystick parmağını enjekte edilen dokunuşla karıştırıp bırakıyordu).
     private static int freeId() {
-        for (int i = 8; i < 16; i++) {
+        int base = gForward ? 0 : 5; // yakalıyken tüm parmaklar bizden: doğal numaralar
+        for (int i = base; i < base + 8; i++) {
             boolean used = false;
             for (Ptr p : PTRS) {
                 if (p.id == i) {
@@ -805,7 +816,7 @@ public final class InputServer {
             }
             if (!used) return i;
         }
-        return 15;
+        return base + 7;
     }
 
     static void down(String key, float x, float y) {
@@ -886,7 +897,8 @@ public final class InputServer {
     }
 
     private static int devIdForInject() {
-        if (devMode != 1) return -1;
+        // Yakalıyken gerçek akış Android'e gitmiyor: enjekte ettiğimiz parmaklar gerçek dokunmatiğin kimliğini taşısın.
+        if (!gForward && devMode != 1) return -1;
         if (realDev == -2) realDev = findRealDev();
         return realDev >= 0 ? realDev : -1;
     }
@@ -963,6 +975,7 @@ public final class InputServer {
     }
 
     private static String diag() {
+        if ((gForward || devMode == 1) && realDev == -2) realDev = findRealDev();
         StringBuilder sb = new StringBuilder("DIAG v").append(VERSION).append(" yol=");
         for (Inj j : INJS) sb.append(j.name).append('/').append(j.arity).append(' ');
         sb.append("ok=").append(okCount).append(" hata=").append(failCount).append(" kabuk=").append(useShell());
