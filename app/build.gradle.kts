@@ -12,8 +12,8 @@ android {
         // Kablosuz hata ayıklama Android 11 (API 30) ile geldi.
         minSdk = 30
         targetSdk = 34
-        versionCode = 12
-        versionName = "2.8.0"
+        versionCode = 13
+        versionName = "2.8.1"
     }
 
     // İmzalama bilgileri kaynak kodda YOK; ortam değişkenlerinden (GitHub Secrets) okunur.
