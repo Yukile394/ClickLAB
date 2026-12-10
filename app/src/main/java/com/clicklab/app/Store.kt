@@ -67,8 +67,14 @@ class Store(context: Context) {
     fun paired(): Boolean = prefs.getBoolean("paired", false)
     fun setPaired(v: Boolean) = prefs.edit().putBoolean("paired", v).apply()
 
-    /** Tıklama yöntemi: 0 otomatik, 1 sistem, 2 dokunmatik (evdev). */
-    fun injMode(): Int = prefs.getInt("inj_mode", 1)
+    /** Tıklama yöntemi: 0 otomatik (evdev öncelikli), 1 sistem, 2 dokunmatik (evdev). */
+    fun injMode(): Int {
+        // v5: eski varsayılan "Sistem" macro açıkken joystick/kamerayı kilitliyordu; bir kez Otomatik'e sıfırla.
+        if (!prefs.getBoolean("inj_v5", false)) {
+            prefs.edit().putInt("inj_mode", 0).putBoolean("inj_v5", true).apply()
+        }
+        return prefs.getInt("inj_mode", 0)
+    }
     fun setInjMode(v: Int) = prefs.edit().putInt("inj_mode", v).apply()
 
     /** Oyun sırasında halka/nokta saydamlığı (%). */
