@@ -389,9 +389,9 @@ class GameSession(
             val a = if (edit) 255 else (store.opacity() * 255 / 100)
             val refPoint = ref && !isRing
             if (!refPoint) {
-                fill.color = Color.argb(if (firing) 140 else if (edit) 70 else (a * 0.14f).toInt(), 232, 51, 74)
+                fill.color = Color.argb(if (firing) 140 else if (edit) 70 else (a * 0.14f).toInt(), 79, 157, 247)
                 c.drawCircle(cx, cy, rPx, fill)
-                line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 70, 95)
+                line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 111, 177, 255)
                 line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
                 line.pathEffect = null
                 c.drawCircle(cx, cy, rPx, line)
@@ -418,9 +418,9 @@ class GameSession(
                 fill.color = Pal.ACCENT
                 c.drawCircle(cx, cy, dp(3).toFloat(), fill)
                 txt.textSize = dp(10).toFloat()
-                txt.letterSpacing = 0.1f
+                txt.letterSpacing = 0f
                 txt.color = Color.argb(a, 255, 255, 255)
-                c.drawText("DOKUNMA", cx, cy + rPx * 0.8f + dp(12), txt)
+                c.drawText("Dokunma", cx, cy + rPx * 0.8f + dp(12), txt)
                 if (edit && badge > 0) {
                     val bx = cx + rPx * 0.7f
                     val by = cy - rPx * 0.7f
@@ -442,7 +442,7 @@ class GameSession(
                 c.drawCircle(cx, cy - rPx * 0.12f, dp(4).toFloat(), fill)
                 txt.color = Color.argb(a, 255, 255, 255)
                 txt.textSize = dp(12).toFloat()
-                txt.letterSpacing = 0.15f
+                txt.letterSpacing = 0f
                 c.drawText(title, cx, cy + rPx * 0.3f, txt)
             } else {
                 val ir = rPx * 0.45f
@@ -454,13 +454,13 @@ class GameSession(
                 c.drawLine(cx, cy - rPx * 0.7f, cx, cy - ir * 0.7f, line)
                 c.drawLine(cx, cy + ir * 0.7f, cx, cy + rPx * 0.7f, line)
                 txt.color = Color.argb(a, 255, 255, 255)
-                txt.letterSpacing = 0.1f
+                txt.letterSpacing = 0f
                 txt.textSize = rPx * 0.5f
                 val fm = txt.fontMetrics
                 c.drawText(title, cx, cy - (fm.ascent + fm.descent) / 2f, txt)
                 txt.textSize = dp(9).toFloat()
-                txt.color = Color.argb(a, 255, 190, 200)
-                c.drawText("TETİK", cx, cy + rPx * 0.5f + dp(9), txt)
+                txt.color = Color.argb(a, 190, 215, 255)
+                c.drawText("Tetik", cx, cy + rPx * 0.5f + dp(9), txt)
                 txt.textSize = dp(11).toFloat()
                 txt.color = Color.argb(a, 255, 255, 255)
                 c.drawText(sub, cx, cy + rPx * 0.5f + dp(22), txt)
@@ -477,8 +477,8 @@ class GameSession(
             }
             if (below.isNotEmpty() && !refPoint) {
                 txt.textSize = dp(12).toFloat()
-                txt.letterSpacing = 0.2f
-                txt.color = Color.argb(if (edit) 230 else (a * 0.85f).toInt(), 235, 230, 255)
+                txt.letterSpacing = 0f
+                txt.color = Color.argb(if (edit) 230 else (a * 0.85f).toInt(), 235, 240, 255)
                 c.drawText(below, cx, cy + rPx + dp(20), txt)
             }
             if (edit && !refPoint) {
@@ -581,7 +581,7 @@ class GameSession(
             e.below = "${t.cps} CPS"
         } else if (e.isRing) {
             val m = km.macroById(e.elId) ?: return
-            e.title = "MAKRO ${m.id}"
+            e.title = "Makro ${m.id}"
             e.below = MMode.label(m.mode)
         } else {
             val t = km.tetikById(e.elId) ?: return
@@ -842,7 +842,7 @@ class GameSession(
             setPadding(dp(18), dp(10), dp(14), dp(10))
         }
         val label = LinearLayout(svc).apply { orientation = LinearLayout.VERTICAL }
-        label.addView(tvw("KEYMAP", 14f, Pal.ACCENT_HI, 0.2f))
+        label.addView(tvw("Tuş haritası", 14f, Pal.ACCENT_HI, 0.2f))
         label.addView(tvw(appLabel(), 15f, Pal.GRAY, 0f))
         row.addView(label, lp(wrap(), wrap(), 0f, 0, 0, 14, 0))
 
@@ -938,7 +938,7 @@ class GameSession(
         sheetLeft = left
         val w = max(dp(360), screenW / 2)
         val root = FrameLayout(svc)
-        root.background = svc.chamferGrad(Color.parseColor("#17121F"), Color.parseColor("#0B0B12"), 0)
+        root.background = svc.chamferGrad(Pal.PANEL, Pal.PANEL, 0)
         val edge = View(svc)
         edge.setBackgroundColor(Pal.ACCENT)
         root.addView(edge, FrameLayout.LayoutParams(dp(2), FrameLayout.LayoutParams.MATCH_PARENT,
@@ -968,7 +968,7 @@ class GameSession(
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             typeface = condensedBold()
-            letterSpacing = spacing
+            letterSpacing = 0f
         }
 
     private fun glyph(kind: Int, sizeDp: Int, color: Int = Color.WHITE): GlyphView =
@@ -997,7 +997,7 @@ class GameSession(
 
     private fun slashMark(): View {
         val v = TextView(svc)
-        v.text = "/"
+        v.text = ""
         v.setTextColor(Pal.ACCENT)
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
         v.typeface = Typeface_italicBold()
@@ -1005,7 +1005,7 @@ class GameSession(
         return v
     }
 
-    private fun Typeface_italicBold() = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD_ITALIC)
+    private fun Typeface_italicBold() = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
 
     /** Başlık + kalem: adı yerinde düzenlemeye izin verir. */
     private fun titleRow(initial: String, onRename: (String) -> Unit, trailing: View?): LinearLayout {
@@ -1100,7 +1100,7 @@ class GameSession(
             p.color = Color.WHITE
             p.textSize = dp(20).toFloat()
             p.textAlign = Paint.Align.CENTER
-            c.drawText(if (hits > 0) "ULAŞTI ($hits)" else "TEST", width / 2f, height / 2f, p)
+            c.drawText(if (hits > 0) "Ulaştı ($hits)" else "Test", width / 2f, height / 2f, p)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -1122,7 +1122,7 @@ class GameSession(
         if (!addWin(tv, params(w, h, x, y))) { toast("Test penceresi açılamadı"); return }
         handler.postDelayed({ cmd.send("TESTTAP ${x + w / 2} ${y + h / 2}") }, 400)
         handler.postDelayed({
-            toast(if (tv.hits > 0) "Test: sahte dokunuş ULAŞTI (enjeksiyon çalışıyor)" else "Test: sahte dokunuş ULAŞMADI")
+            toast(if (tv.hits > 0) "Test: sahte dokunuş ulaştı (enjeksiyon çalışıyor)" else "Test: sahte dokunuş ulaşmadı")
         }, 1500)
         handler.postDelayed({ removeWin(tv) }, 4500)
     }
@@ -1168,7 +1168,7 @@ class GameSession(
 
         val ringless = km.macros.filter { !it.hasRing }
         if (ringless.isNotEmpty()) {
-            body.addView(tvw("HALKASIZ MAKROLAR", 13f, Pal.GRAY, 0.2f), lp(wrap(), wrap(), 0f, 0, 16, 0, 6))
+            body.addView(tvw("Halkasız makrolar", 13f, Pal.GRAY, 0.2f), lp(wrap(), wrap(), 0f, 0, 16, 0, 6))
             for (m in ringless) {
                 val r = hbox()
                 r.addView(tvw(m.name, 17f), LinearLayout.LayoutParams(0, wrap(), 1f))
@@ -1264,7 +1264,7 @@ class GameSession(
         body.addView(desc, lp(match(), wrap(), 0f, 0, 8, 0, 0))
 
         val hz = hbox()
-        hz.addView(tvw("HIZ", 14f, Pal.GRAY, 0.2f), LinearLayout.LayoutParams(0, wrap(), 1f))
+        hz.addView(tvw("Hız", 14f, Pal.GRAY, 0.2f), LinearLayout.LayoutParams(0, wrap(), 1f))
         val cpsText = tvw("${t.cps}", 34f)
         hz.addView(cpsText)
         hz.addView(tvw(" CPS", 14f, Pal.GRAY, 0.15f))
@@ -1330,7 +1330,7 @@ class GameSession(
                 b.setOnClickListener { ctx.macro = m.id; rebuildElements(); showMacroList(ctx, left, m.id) }
                 chips.addView(b, lp(wrap(), dp(38), 0f, 0, 0, 6, 0))
             }
-            body.addView(tvw("BU TETİK NASIL TETİKLENSİN", 12f, Pal.GRAY, 0.15f), lp(wrap(), wrap(), 0f, 0, 12, 0, 6))
+            body.addView(tvw("Bu tetik nasıl tetiklensin", 12f, Pal.GRAY, 0.15f), lp(wrap(), wrap(), 0f, 0, 12, 0, 6))
             body.addView(chips)
         } else if (km.macros.size > 1) {
             val chips = hbox()
@@ -1400,7 +1400,7 @@ class GameSession(
         val gear = glyph(G.GEAR, 34, Pal.GRAY)
         gear.setOnClickListener { showMacroList(null, left, m.id) }
         body.addView(titleRow(m.name, { s -> m.name = s }, gear))
-        body.addView(tvw("NASIL ÇALIŞSIN", 14f, Pal.GRAY, 0.25f), lp(wrap(), wrap(), 0f, 0, 16, 0, 8))
+        body.addView(tvw("Nasıl çalışsın", 14f, Pal.GRAY, 0.25f), lp(wrap(), wrap(), 0f, 0, 16, 0, 8))
 
         val chips = LinearLayout(svc)
         chips.orientation = LinearLayout.HORIZONTAL

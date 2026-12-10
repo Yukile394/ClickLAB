@@ -29,11 +29,11 @@ object TMode {
     }
 
     fun label(m: Int): String = when (m) {
-        SERI -> "DOKUNMA"
-        BASILI -> "BASILI TUT"
-        TEK -> "TEK DOKUNUŞ"
-        CIFT -> "ÇİFT DOKUNUŞ"
-        else -> "BIRAKINCA"
+        SERI -> "Dokunma"
+        BASILI -> "Basılı tut"
+        TEK -> "Tek dokunuş"
+        CIFT -> "Çift dokunuş"
+        else -> "Bırakınca"
     }
 
     fun icon(m: Int): Int = when (m) {
@@ -52,9 +52,9 @@ object MMode {
     const val TOGGLE = 2
 
     fun label(m: Int): String = when (m) {
-        ONCE -> "BİR KEZ"
-        HOLD -> "BASILIYKEN"
-        else -> "AÇ-KAPA"
+        ONCE -> "Bir kez"
+        HOLD -> "Basılıyken"
+        else -> "Aç-kapa"
     }
 
     fun desc(m: Int): String = when (m) {

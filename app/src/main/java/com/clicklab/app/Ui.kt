@@ -24,29 +24,29 @@ import kotlin.math.min
 import kotlin.math.sin
 
 object Pal {
-    val BG = Color.parseColor("#0A0A0F")
-    val PANEL = Color.parseColor("#12121B")
-    val CARD = Color.parseColor("#161621")
-    val CARD_HI = Color.parseColor("#1D1D2B")
-    val LINE = Color.parseColor("#2C2C40")
-    val ACCENT = Color.parseColor("#E8334A")
-    val ACCENT_HI = Color.parseColor("#FF5C73")
-    val ACCENT_LO = Color.parseColor("#B3122B")
-    val ACCENT_DIM = Color.parseColor("#3A111A")
-    val GRAY = Color.parseColor("#8E8BA3")
-    val DIM = Color.parseColor("#4A4860")
-    val GREEN = Color.parseColor("#34D399")
-    val GREEN_BG = Color.parseColor("#12302A")
-    val RED = Color.parseColor("#F87171")
+    val BG = Color.parseColor("#111315")
+    val PANEL = Color.parseColor("#1A1D21")
+    val CARD = Color.parseColor("#20242A")
+    val CARD_HI = Color.parseColor("#2A2F36")
+    val LINE = Color.parseColor("#333A43")
+    val ACCENT = Color.parseColor("#4F9DF7")
+    val ACCENT_HI = Color.parseColor("#6FB1FF")
+    val ACCENT_LO = Color.parseColor("#3A7FD0")
+    val ACCENT_DIM = Color.parseColor("#1B2D45")
+    val GRAY = Color.parseColor("#98A2AE")
+    val DIM = Color.parseColor("#5B6570")
+    val GREEN = Color.parseColor("#4CC38A")
+    val GREEN_BG = Color.parseColor("#173226")
+    val RED = Color.parseColor("#EF6B6B")
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 fun Context.dpf(v: Float): Float = v * resources.displayMetrics.density
 
-fun String.tr(): String = this.uppercase(Locale("tr", "TR"))
+fun String.tr(): String = this
 
-fun condensedBold(): Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-fun condensed(): Typeface = Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+fun condensedBold(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+fun condensed(): Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
 /** Sol-üst ve sağ-alt köşesi kesik, degrade dolgulu çerçeve. */
 class Chamfer(
@@ -71,18 +71,14 @@ class Chamfer(
         val r = b.right - half
         val bt = b.bottom - half
         path.reset()
-        if (cutTL) path.moveTo(l + cut, t) else path.moveTo(l, t)
-        path.lineTo(r, t)
-        if (cutBR) {
-            path.lineTo(r, bt - cut)
-            path.lineTo(r - cut, bt)
-        } else {
-            path.lineTo(r, bt)
-        }
-        path.lineTo(l, bt)
-        if (cutTL) path.lineTo(l, t + cut)
-        path.close()
-        fill.shader = LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(), top, bottom, Shader.TileMode.CLAMP)
+        val rad = cut * 0.75f
+        path.addRoundRect(l, t, r, bt, rad, rad, Path.Direction.CW)
+        fill.shader = null
+        fill.color = if (top == bottom) top else Color.rgb(
+            (Color.red(top) + Color.red(bottom)) / 2,
+            (Color.green(top) + Color.green(bottom)) / 2,
+            (Color.blue(top) + Color.blue(bottom)) / 2
+        )
         canvas.drawPath(path, fill)
         if (strokeW > 0f && Color.alpha(strokeColor) > 0) {
             line.color = strokeColor
@@ -111,10 +107,10 @@ class CButton(ctx: Context, label: String, primary: Boolean, textSp: Float = 15f
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
         typeface = condensedBold()
-        letterSpacing = 0.12f
+        letterSpacing = 0f
         setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-        setPadding(ctx.dp(18), ctx.dp(10), ctx.dp(18), ctx.dp(10))
-        background = if (primary) ctx.chamferGrad(Pal.ACCENT_HI, Pal.ACCENT_LO, 10)
+        setPadding(ctx.dp(18), ctx.dp(11), ctx.dp(18), ctx.dp(11))
+        background = if (primary) ctx.chamferGrad(Pal.ACCENT, Pal.ACCENT, 10)
         else ctx.chamfer(Pal.PANEL, Pal.LINE, 10)
         isClickable = true
         isFocusable = false
@@ -273,7 +269,7 @@ class ModeIcon(ctx: Context, private val kind: Int, var active: Boolean = false)
     private val path = Path()
 
     private fun slash(c: Canvas, x: Float, y: Float, w: Float, h: Float, color: Int) {
-        val sk = h * 0.32f
+        val sk = 0f
         path.reset()
         path.moveTo(x + sk, y)
         path.lineTo(x + sk + w, y)
@@ -307,7 +303,7 @@ class ModeIcon(ctx: Context, private val kind: Int, var active: Boolean = false)
                 under(c, 0f, w, uy, on, ut)
             }
             MI.BASILI -> {
-                val sk = sh * 0.32f
+                val sk = 0f
                 path.reset()
                 path.moveTo(w * 0.04f + sk, sy)
                 path.lineTo(w * 0.82f + sk, sy)
@@ -376,26 +372,18 @@ class SlashBar(
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val step = w / count
-        val sw = step * 0.38f
-        val sh = h * 0.55f
-        val sy = (h - sh) / 2f
-        val sk = sh * 0.3f
-        val cur = filled()
-        for (i in 0 until count) {
-            val x = i * step
-            val big = i == cur
-            val top = if (big) 0f else sy
-            val hh = if (big) h else sh
-            path.reset()
-            path.moveTo(x + sk, top)
-            path.lineTo(x + sk + sw, top)
-            path.lineTo(x + sw, top + hh)
-            path.lineTo(x, top + hh)
-            path.close()
-            p.color = if (big) Color.WHITE else if (i < cur) Pal.ACCENT else Pal.LINE
-            c.drawPath(path, p)
-        }
+        val th = max(4f, h * 0.16f)
+        val pad = h * 0.5f
+        val cy = h / 2f
+        val f = (value - minV).toFloat() / max(1, maxV - minV).toFloat()
+        val x = pad + f * (w - 2 * pad)
+        p.style = Paint.Style.FILL
+        p.color = Pal.LINE
+        c.drawRoundRect(pad, cy - th / 2f, w - pad, cy + th / 2f, th / 2f, th / 2f, p)
+        p.color = Pal.ACCENT
+        c.drawRoundRect(pad, cy - th / 2f, x, cy + th / 2f, th / 2f, th / 2f, p)
+        p.color = Color.WHITE
+        c.drawCircle(x, cy, h * 0.34f, p)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -429,23 +417,13 @@ class Badge(ctx: Context, var number: Int, var state: Int) : View(ctx) {
         val w = width.toFloat()
         val h = height.toFloat()
         val sw = max(2f, w * 0.05f)
-        val cut = w * 0.26f
-        val l = sw / 2f
-        val t = sw / 2f
-        val r = w - sw / 2f
-        val b = h - sw / 2f
         path.reset()
-        path.moveTo(l + cut, t)
-        path.lineTo(r, t)
-        path.lineTo(r, b - cut)
-        path.lineTo(r - cut, b)
-        path.lineTo(l, b)
-        path.lineTo(l, t + cut)
-        path.close()
+        path.addCircle(w / 2f, h / 2f, min(w, h) / 2f - sw / 2f, Path.Direction.CW)
         when (state) {
             2 -> { fill.shader = null; fill.color = Pal.GREEN_BG; line.color = Pal.GREEN }
             1 -> {
-                fill.shader = LinearGradient(0f, 0f, 0f, h, Pal.ACCENT_HI, Pal.ACCENT_LO, Shader.TileMode.CLAMP)
+                fill.shader = null
+                fill.color = Pal.ACCENT
                 line.color = Color.TRANSPARENT
             }
             else -> { fill.shader = null; fill.color = Color.TRANSPARENT; line.color = Pal.DIM }
@@ -478,27 +456,17 @@ class Badge(ctx: Context, var number: Int, var state: Int) : View(ctx) {
     }
 }
 
-/** Uygulama işareti: köşesi kesik mor kare içinde hedef halkası. */
+/** Uygulama işareti: yuvarlak köşeli kare içinde hedef halkası. */
 class LogoView(ctx: Context) : View(ctx) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val path = Path()
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val cut = w * 0.28f
-        path.reset()
-        path.moveTo(cut, 0f)
-        path.lineTo(w, 0f)
-        path.lineTo(w, h - cut)
-        path.lineTo(w - cut, h)
-        path.lineTo(0f, h)
-        path.lineTo(0f, cut)
-        path.close()
-        fill.shader = LinearGradient(0f, 0f, 0f, h, Pal.ACCENT_HI, Pal.ACCENT_LO, Shader.TileMode.CLAMP)
-        c.drawPath(path, fill)
+        fill.color = Pal.ACCENT
+        c.drawRoundRect(0f, 0f, w, h, w * 0.26f, w * 0.26f, fill)
         ring.strokeWidth = w * 0.09f
         c.drawCircle(w / 2f, h / 2f, w * 0.26f, ring)
         c.drawCircle(w / 2f, h / 2f, w * 0.08f, dot)
@@ -513,15 +481,9 @@ class DiagramView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val cut = h * 0.1f
+        val cut = h * 0.07f
         path.reset()
-        path.moveTo(cut, 0f)
-        path.lineTo(w, 0f)
-        path.lineTo(w, h - cut)
-        path.lineTo(w - cut, h)
-        path.lineTo(0f, h)
-        path.lineTo(0f, cut)
-        path.close()
+        path.addRoundRect(0f, 0f, w, h, cut, cut, Path.Direction.CW)
         p.style = Paint.Style.FILL
         p.color = Pal.PANEL
         c.drawPath(path, p)
@@ -533,7 +495,7 @@ class DiagramView(ctx: Context) : View(ctx) {
         // zemin blokları
         p.style = Paint.Style.STROKE
         p.strokeWidth = context.dpf(1f)
-        p.color = Color.parseColor("#20202E")
+        p.color = Color.parseColor("#262B32")
         val bs = h * 0.11f
         var gx = w * 0.04f
         while (gx < w * 0.96f) {
@@ -591,14 +553,14 @@ class DiagramView(ctx: Context) : View(ctx) {
         val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = condensedBold()
             textAlign = Paint.Align.CENTER
-            letterSpacing = 0.18f
-            textSize = h * 0.075f
+            letterSpacing = 0f
+            textSize = h * 0.08f
         }
         tp.color = Color.parseColor("#C9C7D8")
-        c.drawText("YÜRÜ", c1x, c1y + r1 + h * 0.11f, tp)
-        c.drawText("BASILI TUT", c2x, c2y + r2 + h * 0.11f, tp)
-        tp.color = Pal.ACCENT_LO
+        c.drawText("Yürü", c1x, c1y + r1 + h * 0.11f, tp)
+        c.drawText("Basılı tut", c2x, c2y + r2 + h * 0.11f, tp)
+        tp.color = Pal.ACCENT
         tp.textAlign = Paint.Align.RIGHT
-        c.drawText("CLICKLAB BASAR", bx - h * 0.04f, by + bw * 0.62f, tp)
+        c.drawText("ClickLab dokunur", bx - h * 0.04f, by + bw * 0.62f, tp)
     }
 }

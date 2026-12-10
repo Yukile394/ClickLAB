@@ -81,8 +81,14 @@ class Store(context: Context) {
     fun opacity(): Int = prefs.getInt("opacity", 60).coerceIn(10, 100)
     fun setOpacity(v: Int) = prefs.edit().putInt("opacity", v).apply()
 
-    /** Deneysel: dokunmatiği yakalama (JITTR yöntemi). Varsayılan KAPALI. */
-    fun grab(): Boolean = prefs.getBoolean("grab", false)
+    /** Deneysel: dokunmatiği yakalama (JITTR yöntemi). Varsayılan AÇIK. */
+    fun grab(): Boolean {
+        // v5.1: yakalama açıkken macro ile joystick/kamera birlikte çalışıyor; bir kez açık yap.
+        if (!prefs.getBoolean("grab_v51", false)) {
+            prefs.edit().putBoolean("grab", true).putBoolean("grab_v51", true).apply()
+        }
+        return prefs.getBoolean("grab", true)
+    }
     fun setGrab(v: Boolean) = prefs.edit().putBoolean("grab", v).apply()
 
     /** Enjekte dokunuşun cihaz kimliği: 0 sanal (-1), 1 gerçek dokunmatik. */

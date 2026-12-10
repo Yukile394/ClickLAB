@@ -42,7 +42,7 @@ import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
 
-/** Dashed "OYUN EKLE" karosu. */
+/** Kesik çizgili "Oyun ekle" karosu. */
 class DashTile(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -63,10 +63,10 @@ class DashTile(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
         p.typeface = condensedBold()
         p.textAlign = Paint.Align.CENTER
-        p.letterSpacing = 0.15f
-        p.textSize = context.dpf(12f)
+        p.letterSpacing = 0f
+        p.textSize = context.dpf(13f)
         p.color = Pal.GRAY
-        c.drawText("OYUN EKLE", w / 2f, h / 2f + context.dpf(30f), p)
+        c.drawText("Oyun ekle", w / 2f, h / 2f + context.dpf(30f), p)
     }
 }
 
@@ -166,7 +166,7 @@ class MainActivity : Activity() {
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             if (bold) typeface = condensedBold()
-            letterSpacing = spacing
+            letterSpacing = 0f
         }
 
     private fun lp(w: Int, h: Int, weight: Float = 0f, l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0): LinearLayout.LayoutParams =
@@ -185,10 +185,7 @@ class MainActivity : Activity() {
 
     private fun screen(content: View): View {
         val f = FrameLayout(this)
-        f.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor("#1C1130"), Pal.BG, Color.parseColor("#0E0A18"))
-        )
+        f.setBackgroundColor(Pal.BG)
         content.setPadding(dp(48), dp(18), dp(48), dp(16))
         f.addView(content, FrameLayout.LayoutParams(match, match))
         return f
@@ -198,12 +195,10 @@ class MainActivity : Activity() {
         val row = hbox()
         row.addView(LogoView(this), lp(dp(34), dp(34), 0f, 0, 0, 10, 0))
         val t = TextView(this)
-        val s = android.text.SpannableString("clicklab")
-        s.setSpan(android.text.style.ForegroundColorSpan(Pal.ACCENT_HI), 5, 8, 0)
-        t.text = s
+        t.text = "ClickLab"
         t.setTextColor(Color.WHITE)
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-        t.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+        t.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         row.addView(t)
         return row
     }
@@ -363,10 +358,9 @@ class MainActivity : Activity() {
         top.addView(wordmark())
         top.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
         val status = hbox()
-        val slash = tv("///", 22f, if (active) Pal.ACCENT else Pal.DIM, true)
-        slash.typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC)
+        val slash = tv("●", 14f, if (active) Pal.GREEN else Pal.DIM, false)
         status.addView(slash, lp(wrap, wrap, 0f, 0, 0, 8, 0))
-        status.addView(tv(if (active) "CLICKLAB AKTİF" else "CLICKLAB KAPALI", 17f, if (active) Color.WHITE else Pal.GRAY, true, 0.15f))
+        status.addView(tv(if (active) "ClickLab açık" else "ClickLab kapalı", 16f, if (active) Color.WHITE else Pal.GRAY, true))
         status.setOnClickListener { if (!active) go(1) }
         top.addView(status, lp(wrap, wrap, 0f, 0, 0, 16, 0))
         val gear = GlyphView(this, G.GEAR, Color.WHITE)
@@ -593,8 +587,7 @@ class MainActivity : Activity() {
 
     private fun sectionTitle(text: String): View {
         val r = hbox()
-        r.addView(tv("/", 18f, Pal.ACCENT, true), lp(wrap, wrap, 0f, 0, 0, 8, 0))
-        r.addView(tv(text, 14f, Pal.GRAY, true, 0.25f))
+        r.addView(tv(text, 15f, Pal.GRAY, true))
         val box = vbox()
         box.addView(r)
         val line = View(this)
@@ -631,7 +624,7 @@ class MainActivity : Activity() {
         body.gravity = Gravity.TOP
 
         val l = vbox()
-        l.addView(sectionTitle("DURUM"))
+        l.addView(sectionTitle("Durum"))
         val stop = CButton(this, if (active) "Durdur" else "Etkinleştir", false, 13f)
         stop.setOnClickListener {
             if (active) {
@@ -650,7 +643,7 @@ class MainActivity : Activity() {
                 else "Oyunlarda kullanmak için önce etkinleştir.", stop
             )
         )
-        l.addView(sectionTitle("ETKİNLEŞTİRME"), lp(match, wrap, 0f, 0, 12, 0, 0))
+        l.addView(sectionTitle("Etkinleştirme"), lp(match, wrap, 0f, 0, 12, 0, 0))
         val chg = CButton(this, "Değiştir", false, 13f)
         chg.setOnClickListener { openWireless() }
         l.addView(
@@ -672,21 +665,21 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, match, 1f).apply { rightMargin = dp(32) })
 
         val r = vbox()
-        r.addView(sectionTitle("İZİNLER"))
+        r.addView(sectionTitle("İzinler"))
         fun perm(title: String, sub: String, granted: Boolean, act: () -> Unit): View {
             val b = if (granted) null else CButton(this, "İzin ver", false, 13f).apply { setOnClickListener { act() } }
-            return settingRow(title, sub, b, if (granted) "✓ İZİN VERİLDİ" else null, true)
+            return settingRow(title, sub, b, if (granted) "✓ İzin verildi" else null, true)
         }
         r.addView(perm("Diğer uygulamaların üzerinde göster", "Halkaları ve düğmeyi oyunda gösterir.", hasOverlay()) { requestOverlay() })
         r.addView(perm("Bildirimler", "ClickLab'ın çalıştığını gösterir. Eşleme için de gerekir.", hasNotif()) { requestNotif() })
         val bat = if (batteryOk()) null else CButton(this, "İzin ver", false, 13f).apply { setOnClickListener { requestBattery() } }
-        r.addView(settingRow("Pil", "Uzun oyunların yarıda kesilmesini önler.", bat, if (batteryOk()) "✓ KISITLAMA YOK" else null, true))
-        r.addView(sectionTitle("HAKKINDA"), lp(match, wrap, 0f, 0, 12, 0, 0))
+        r.addView(settingRow("Pil", "Uzun oyunların yarıda kesilmesini önler.", bat, if (batteryOk()) "✓ Kısıtlama yok" else null, true))
+        r.addView(sectionTitle("Hakkında"), lp(match, wrap, 0f, 0, 12, 0, 0))
         val about = hbox()
         about.addView(tv("Sürüm 2.1.0", 15f, Pal.GRAY), LinearLayout.LayoutParams(0, wrap, 1f))
-        val pr = tv("GİZLİLİK POLİTİKASI", 13f, Pal.GRAY, true, 0.1f)
+        val pr = tv("Gizlilik politikası", 13f, Pal.GRAY, true, 0.1f)
         pr.setOnClickListener { info("Gizlilik", PRIVACY) }
-        val li = tv("LİSANSLAR", 13f, Pal.GRAY, true, 0.1f)
+        val li = tv("Lisanslar", 13f, Pal.GRAY, true, 0.1f)
         li.setOnClickListener { info("Lisanslar", LICENSES) }
         about.addView(pr, lp(wrap, wrap, 0f, 0, 0, 18, 0))
         about.addView(li)
