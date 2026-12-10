@@ -120,8 +120,9 @@ class CButton(ctx: Context, label: String, primary: Boolean, textSp: Float = 15f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> alpha = 0.75f
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> alpha = 1f
+            MotionEvent.ACTION_DOWN -> animate().scaleX(0.96f).scaleY(0.96f).alpha(0.85f).setDuration(80).start()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(120).start()
         }
         return super.onTouchEvent(e)
     }

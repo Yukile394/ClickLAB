@@ -303,6 +303,20 @@ class GameSession(
         Toast.makeText(svc, s, Toast.LENGTH_SHORT).show()
     }
 
+    /** Sheet içine eklenen, kısa süre sonra kendini kaldıran kırmızı uyarı satırı. */
+    private fun redWarn(parent: LinearLayout, text: String) {
+        val row = tvw(text, 13f, Color.WHITE, 0f)
+        row.setPadding(dp(12), dp(8), dp(12), dp(8))
+        row.background = svc.chamfer(Color.parseColor("#4A1414"), Pal.RED, 8)
+        row.alpha = 0f
+        row.scaleY = 0.7f
+        parent.addView(row, 1, lp(match(), wrap(), 0f, 0, 8, 0, 4))
+        row.animate().alpha(1f).scaleY(1f).setDuration(120).start()
+        handler.postDelayed({
+            row.animate().alpha(0f).setDuration(200).withEndAction { parent.removeView(row) }.start()
+        }, 2000)
+    }
+
     // ---------- yüzen düğme ----------
 
     private fun addFab() {
@@ -497,6 +511,7 @@ class GameSession(
         private var cy0 = 0f
         private var r0 = 0f
         private var moved = false
+        private var downAt = 0L
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (!edit) return playTouch(e)
@@ -506,6 +521,7 @@ class GameSession(
                     rx = e.rawX; ry = e.rawY; sx = p.x; sy = p.y
                     cx0 = centerX(); cy0 = centerY(); r0 = rPx
                     moved = false
+                    downAt = System.currentTimeMillis()
                     val hx = pad + rPx + (rPx * cos(handleAngle())).toFloat()
                     val hy = pad + rPx + (rPx * sin(handleAngle())).toFloat()
                     mode = if (!(ref && !isRing) && hypot(e.x - hx, e.y - hy) <= dp(26)) 2 else 1
@@ -513,7 +529,10 @@ class GameSession(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - rx
                     val dy = e.rawY - ry
-                    if (!moved && hypot(dx, dy) > slop) moved = true
+                    // Kısa ve küçük bir titreşimi sürükleme sayma: hızlı dokunuşlarda rawX/rawY
+                    // birkaç piksel oynayabiliyor, bu da ayar panelinin açılmasını engelliyordu.
+                    val quickTiny = System.currentTimeMillis() - downAt < 180L && hypot(dx, dy) <= slop * 2.2f
+                    if (!moved && !quickTiny && hypot(dx, dy) > slop) moved = true
                     if (moved) {
                         if (mode == 2) {
                             val nr = hypot(e.rawX - cx0, e.rawY - cy0).coerceIn(dp(26).toFloat(), min(dp(130).toFloat(), base * 0.3f))
@@ -536,7 +555,10 @@ class GameSession(
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) commitEl(this) else onElTap(this)
+                    val dx = e.rawX - rx
+                    val dy = e.rawY - ry
+                    val quick = System.currentTimeMillis() - downAt < 220L && hypot(dx, dy) <= slop * 2.2f
+                    if (moved && !quick) commitEl(this) else onElTap(this)
                 }
             }
             return true
@@ -946,7 +968,10 @@ class GameSession(
         val p = params(w, screenH, if (left) 0 else screenW - w, 0)
         sheet = root
         sheetP = p
+        root.translationX = if (left) -w.toFloat() else w.toFloat()
+        root.alpha = 0f
         addWin(root, p)
+        root.animate().translationX(0f).alpha(1f).setDuration(160).start()
         return root
     }
 
@@ -1270,27 +1295,34 @@ class GameSession(
         hz.addView(tvw(" CPS", 14f, Pal.GRAY, 0.15f))
         body.addView(hz, lp(match(), wrap(), 0f, 0, 12, 0, 0))
 
-        val bar = SlashBar(svc, Keymap.MIN_CPS, Keymap.MAX_CPS, t.cps) { v ->
-            t.cps = v
-            cpsText.text = v.toString()
-            refreshEls()
+        // 50 CPS ve üzeri kilitli: oraya geçmeden önce yetkili giriş istenir.
+        val cpsLimit = 50
+        fun applyCps(v: Int) {
+            t.cps = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_CPS)
+            bar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
         }
+        fun requestCps(v: Int) {
+            val target = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_CPS)
+            if (target < cpsLimit || Auth.unlocked) { applyCps(target); return }
+            redWarn(body, "50 CPS ve üzeri için yetkili giriş gerekir.")
+            showAuthGate(left, onSuccess = { applyCps(target) }, onCancel = { applyCps(min(t.cps, cpsLimit - 1)) })
+        }
+        val bar = SlashBar(svc, Keymap.MIN_CPS, Keymap.MAX_CPS, t.cps) { v -> requestCps(v) }
         val minus = glyph(G.MINUS, 40, Color.WHITE)
         minus.background = svc.chamfer(Pal.PANEL, Pal.LINE, 6)
         val plus = glyph(G.PLUS, 40, Color.WHITE)
         plus.background = svc.chamfer(Pal.PANEL, Pal.LINE, 6)
-        minus.setOnClickListener {
-            t.cps = max(Keymap.MIN_CPS, t.cps - 1); bar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
-        }
-        plus.setOnClickListener {
-            t.cps = min(Keymap.MAX_CPS, t.cps + 1); bar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
-        }
+        minus.setOnClickListener { requestCps(t.cps - 1) }
+        plus.setOnClickListener { requestCps(t.cps + 1) }
         val sl = hbox()
         sl.addView(minus, lp(dp(40), dp(40), 0f, 0, 0, 10, 0))
         sl.addView(bar, LinearLayout.LayoutParams(0, dp(34), 1f))
         sl.addView(plus, lp(dp(40), dp(40), 0f, 10, 0, 0, 0))
         body.addView(sl, lp(match(), wrap(), 0f, 0, 6, 0, 0))
-        body.addView(tvw("Saniyedeki dokunma sayısı.", 14f, Pal.GRAY), lp(wrap(), wrap(), 0f, 0, 6, 0, 0))
+        body.addView(
+            tvw(if (Auth.unlocked) "Saniyedeki dokunma sayısı. Yetkili giriş açık: 99'a kadar." else "Saniyedeki dokunma sayısı. 50 ve üzeri yetkili giriş ister.", 14f, Pal.GRAY),
+            lp(wrap(), wrap(), 0f, 0, 6, 0, 0)
+        )
 
         val del = CButton(svc, "Sil", false, 15f)
         del.setOnClickListener {
@@ -1302,6 +1334,64 @@ class GameSession(
         val ok = CButton(svc, "Tamam", true, 15f)
         ok.setOnClickListener { closeSheet(); selectedKey = ""; refreshEls() }
         setSheet(left, page(left, body, twoButtons(del, ok)))
+    }
+
+    // ---- yetkili giriş ----
+
+    /**
+     * Mevcut sheet içeriğinin üstüne kısa süreli bir giriş ekranı açar. Başarılı girişte
+     * Auth.unlocked true olur ve onSuccess çağrılır; iptalde onCancel çağrılır.
+     */
+    private fun showAuthGate(left: Boolean, onSuccess: () -> Unit, onCancel: () -> Unit) {
+        val body = vbox()
+        val head = hbox()
+        head.addView(tvw("Yetkili giriş", 22f))
+        head.addView(View(svc), LinearLayout.LayoutParams(0, 1, 1f))
+        head.addView(closeGlyph())
+        body.addView(head)
+        body.addView(tvw("Bu özellik için yetkili hesap bilgilerini gir.", 14f, Pal.GRAY), lp(match(), wrap(), 0f, 0, 10, 0, 16))
+
+        fun field(hint: String, password: Boolean): EditText {
+            val et = EditText(svc)
+            et.hint = hint
+            et.setHintTextColor(Pal.DIM)
+            et.setTextColor(Color.WHITE)
+            et.background = svc.chamfer(Pal.CARD, Pal.LINE, 8)
+            et.setPadding(dp(14), dp(12), dp(14), dp(12))
+            et.setSingleLine(true)
+            if (password) et.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            return et
+        }
+        val userEt = field("Kullanıcı adı", false)
+        val passEt = field("Şifre", true)
+        passEt.imeOptions = EditorInfo.IME_ACTION_DONE
+        body.addView(userEt, lp(match(), wrap(), 0f, 0, 0, 0, 10))
+        body.addView(passEt, lp(match(), wrap(), 0f, 0, 0, 0, 0))
+
+        val cancel = CButton(svc, "Vazgeç", false, 15f)
+        val ok = CButton(svc, "Giriş yap", true, 15f)
+        fun attempt() {
+            val u = userEt.text.toString().trim()
+            val p = passEt.text.toString()
+            if (Auth.tryLogin(u, p)) {
+                try { imm.hideSoftInputFromWindow(passEt.windowToken, 0) } catch (e: Exception) { }
+                setSheetFocusable(false)
+                toast("Yetkili giriş başarılı.")
+                onSuccess()
+            } else {
+                redWarn(body, "Kullanıcı adı ya da şifre yanlış.")
+            }
+        }
+        passEt.setOnEditorActionListener { _, _, _ -> attempt(); true }
+        ok.setOnClickListener { attempt() }
+        cancel.setOnClickListener {
+            try { imm.hideSoftInputFromWindow(passEt.windowToken, 0) } catch (e: Exception) { }
+            setSheetFocusable(false)
+            onCancel()
+        }
+        setSheet(left, page(left, body, twoButtons(cancel, ok)))
+        setSheetFocusable(true)
+        handler.postDelayed({ try { userEt.requestFocus(); imm.showSoftInput(userEt, 0) } catch (e: Exception) { } }, 200)
     }
 
     // ---- makro listesi (görüntü 1) ----

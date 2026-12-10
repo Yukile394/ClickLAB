@@ -100,7 +100,7 @@ class Keymap {
         const val MAX_TETIK = 8
         const val MAX_MACRO = 4
         const val MIN_CPS = 1
-        const val MAX_CPS = 50
+        const val MAX_CPS = 99
 
         fun fromJson(raw: String?): Keymap {
             val km = Keymap()

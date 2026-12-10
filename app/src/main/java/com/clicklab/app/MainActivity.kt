@@ -203,6 +203,16 @@ class MainActivity : Activity() {
         return row
     }
 
+    /** "ClickLab açık" durum noktası için yumuşak bir nefes alma efekti (kopyasız, sade ValueAnimator döngüsü). */
+    private fun pulseDot(v: TextView) {
+        fun step(fadeOut: Boolean) {
+            if (!v.isAttachedToWindow) return
+            v.animate().alpha(if (fadeOut) 0.35f else 1f).setDuration(700)
+                .withEndAction { step(!fadeOut) }.start()
+        }
+        step(true)
+    }
+
     private fun hasOverlay() = Settings.canDrawOverlays(this)
 
     private fun hasNotif() =
@@ -359,6 +369,7 @@ class MainActivity : Activity() {
         top.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
         val status = hbox()
         val slash = tv("●", 14f, if (active) Pal.GREEN else Pal.DIM, false)
+        if (active) pulseDot(slash)
         status.addView(slash, lp(wrap, wrap, 0f, 0, 0, 8, 0))
         status.addView(tv(if (active) "ClickLab açık" else "ClickLab kapalı", 16f, if (active) Color.WHITE else Pal.GRAY, true))
         status.setOnClickListener { if (!active) go(1) }
