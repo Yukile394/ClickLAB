@@ -1297,9 +1297,10 @@ class GameSession(
 
         // 50 CPS ve üzeri kilitli: oraya geçmeden önce yetkili giriş istenir.
         val cpsLimit = 50
+        lateinit var cpsBar: SlashBar
         fun applyCps(v: Int) {
             t.cps = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_CPS)
-            bar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
+            cpsBar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
         }
         fun requestCps(v: Int) {
             val target = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_CPS)
@@ -1307,7 +1308,7 @@ class GameSession(
             redWarn(body, "50 CPS ve üzeri için yetkili giriş gerekir.")
             showAuthGate(left, onSuccess = { applyCps(target) }, onCancel = { applyCps(min(t.cps, cpsLimit - 1)) })
         }
-        val bar = SlashBar(svc, Keymap.MIN_CPS, Keymap.MAX_CPS, t.cps) { v -> requestCps(v) }
+        cpsBar = SlashBar(svc, Keymap.MIN_CPS, Keymap.MAX_CPS, t.cps) { v -> requestCps(v) }
         val minus = glyph(G.MINUS, 40, Color.WHITE)
         minus.background = svc.chamfer(Pal.PANEL, Pal.LINE, 6)
         val plus = glyph(G.PLUS, 40, Color.WHITE)
@@ -1316,7 +1317,7 @@ class GameSession(
         plus.setOnClickListener { requestCps(t.cps + 1) }
         val sl = hbox()
         sl.addView(minus, lp(dp(40), dp(40), 0f, 0, 0, 10, 0))
-        sl.addView(bar, LinearLayout.LayoutParams(0, dp(34), 1f))
+        sl.addView(cpsBar, LinearLayout.LayoutParams(0, dp(34), 1f))
         sl.addView(plus, lp(dp(40), dp(40), 0f, 10, 0, 0, 0))
         body.addView(sl, lp(match(), wrap(), 0f, 0, 6, 0, 0))
         body.addView(
