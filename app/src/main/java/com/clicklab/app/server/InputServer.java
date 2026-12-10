@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 4;
+    static final int VERSION = 5;
 
     private static final class Inj {
         String name;
@@ -194,11 +194,16 @@ public final class InputServer {
         }
     }
 
+    // Ardışık evdev yazma hatası sayacı: otomatik modda 3 hatadan sonra sistem enjeksiyonuna düşülür.
+    private static volatile int evFail = 0;
+
     private static boolean useEv() {
         if (gForward) return false;
         if (injMode == 1 || !evReady || evOut == null || scrW <= 0 || scrH <= 0) return false;
         if (injMode == 2) return true;
-        return android.os.Build.VERSION.SDK_INT <= 33;
+        // Otomatik: gerçek dokunmatiğin kendi parmak yuvasına yazmak, joystick/kamera parmaklarını bozmaz.
+        // Sistem enjeksiyonu (ayrı sanal cihaz) ise oyunun gerçek parmaklarını iptal edebilir; sadece evdev bozuksa kullanılır.
+        return evFail < 3;
     }
 
     private static int[] rawXY(float x, float y) {
@@ -257,7 +262,7 @@ public final class InputServer {
             if (evMaxPress > 0) { a[n++] = 3; a[n++] = 0x3a; a[n++] = Math.max(1, evMaxPress / 3); }
             if (evMaxMajor > 0) { a[n++] = 3; a[n++] = 0x30; a[n++] = Math.max(1, evMaxMajor / 3); }
             a[n++] = 0; a[n++] = 0; a[n++] = 0;
-            try { evWrite(a, n / 3); okCount++; } catch (Throwable e) { lastErr = "ev: " + e; failCount++; EVS.remove(key); }
+            try { evWrite(a, n / 3); okCount++; evFail = 0; } catch (Throwable e) { lastErr = "ev: " + e; failCount++; evFail++; EVS.remove(key); }
         }
     }
 
