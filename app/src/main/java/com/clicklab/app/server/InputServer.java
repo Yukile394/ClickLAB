@@ -768,7 +768,7 @@ public final class InputServer {
 
     private static void startBurst(String key, float x, float y, int cps) {
         stopBurst(key);
-        Burst b = new Burst(key, x, y, Math.min(Math.max(cps, 1), 60));
+        Burst b = new Burst(key, x, y, Math.min(Math.max(cps, 1), 99));
         b.setDaemon(true);
         synchronized (BURSTS) {
             BURSTS.put(key, b);
