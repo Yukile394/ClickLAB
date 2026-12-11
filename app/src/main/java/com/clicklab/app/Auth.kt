@@ -1,23 +1,30 @@
 package com.clicklab.app
 
+import android.content.Context
 import java.security.MessageDigest
 
 /**
- * Yetkili giriş kontrolü. Kullanıcı adı ve şifre açık metin olarak koda yazılmaz:
- * ikisi birleştirilip SHA-256 özeti alınır, kod içinde sadece bu özet (hex) durur.
- * Bir APK'yı açan biri bu hex dizisinden orijinal kullanıcı adı/şifreyi geri çıkaramaz
- * (SHA-256 tek yönlüdür), ama "hiçbir şekilde bulunamaz" diye bir garanti yoktur:
- * biri deneme-yanılma ile (brute force) veya çalışan uygulamayı aktif şekilde izleyerek
- * (örn. giriş anında bellek/yöntem izleme) tahmin edebilir. Bu, yaygın pratik bir
- * zorlaştırma seviyesidir, mutlak bir gizlilik değildir.
+ * Yetkili giriş. Kullanıcı adı ve şifre kodda açık yazmaz; "kullanıcı:şifre" birleşiminin
+ * SHA-256 özeti tutulur. Bu mutlak bir gizlilik sağlamaz, sadece düz metni saklamamak içindir.
  */
 object Auth {
     // SHA-256("Yukilemiyiz:kakala1122")
     private const val CRED_HASH = "c1d3fe1e73719e8909a754f98ce80a26556cf17db0cc2fd39edd1508c4e639c1"
+    private const val KEY = "auth_ok"
 
-    /** Bu oturumda (uygulama süreci canlı olduğu sürece) yetkili giriş yapıldı mı. */
-    @Volatile var unlocked: Boolean = false
-        private set
+    private var prefs: android.content.SharedPreferences? = null
+
+    @Volatile private var ok = false
+
+    /** Giriş yapılmış mı. Uygulama kapanıp açılsa da korunur. */
+    val unlocked: Boolean get() = ok
+
+    fun init(ctx: Context) {
+        if (prefs != null) return
+        val p = ctx.applicationContext.getSharedPreferences("clicklab_auth", Context.MODE_PRIVATE)
+        prefs = p
+        ok = p.getBoolean(KEY, false)
+    }
 
     private fun sha256(s: String): String {
         val d = MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
@@ -26,11 +33,28 @@ object Auth {
         return sb.toString()
     }
 
+    /**
+     * Klavyenin otomatik büyük/küçük harf ve boşluk eklemesi yüzünden doğru bilgiyle girişin
+     * reddedilmemesi için kullanıcı adının birkaç yazımı denenir.
+     */
     fun tryLogin(user: String, pass: String): Boolean {
-        val ok = sha256("$user:$pass") == CRED_HASH
-        if (ok) unlocked = true
-        return ok
+        val u = user.trim()
+        val p = pass.trim()
+        if (u.isEmpty() || p.isEmpty()) return false
+        val names = linkedSetOf(
+            u, u.lowercase(), u.replaceFirstChar { it.uppercase() },
+            u.lowercase().replaceFirstChar { it.uppercase() }
+        )
+        val good = names.any { sha256("$it:$p") == CRED_HASH }
+        if (good) {
+            ok = true
+            prefs?.edit()?.putBoolean(KEY, true)?.apply()
+        }
+        return good
     }
 
-    fun lock() { unlocked = false }
+    fun lock() {
+        ok = false
+        prefs?.edit()?.putBoolean(KEY, false)?.apply()
+    }
 }

@@ -21,14 +21,15 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Arka plan: res/raw/lunara_bg.gif hareketli olarak çizilir. Görsel üste hizalanır (alt kısımdaki
- * yazı kadrajın dışında kalır), üzerine okunabilirlik için koyu bir perde çekilir.
- * GIF açılamazsa aynı renklerde sabit bir gün batımı geçişi çizilir.
+ * Arka plan: res/raw/lunara_bg.gif hareketli çizilir. GIF ekrana tamamen sığacak şekilde
+ * ortalanır; kenarlarda kalan boşluk gif'in kendi gökyüzü renkleriyle doldurulur.
+ * Üstüne okunabilirlik için koyu bir perde çekilir. GIF açılamazsa sabit bir gün batımı çizilir.
  */
 class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: Int) : View(ctx) {
     private var art: Drawable? = null
     private val scrim = Paint()
     private val fallback = Paint()
+    private val side = Paint()
 
     init {
         try {
@@ -60,12 +61,19 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
         if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
             val iw = d.intrinsicWidth.toFloat()
             val ih = d.intrinsicHeight.toFloat()
-            val sc = max(w / iw, h / ih)
-            val sw = iw * sc
-            val sh = ih * sc
-            val left = ((w - sw) / 2f).roundToInt()
-            d.setBounds(left, 0, left + sw.roundToInt(), sh.roundToInt())
+            val sc = min(w / iw, h / ih)
+            val sw = (iw * sc).roundToInt()
+            val sh = (ih * sc).roundToInt()
+            val left = (w - sw) / 2
+            val top = (h - sh) / 2
+            d.setBounds(left, top, left + sw, top + sh)
         }
+        val sky = intArrayOf(
+            Color.parseColor("#2C1650"), Color.parseColor("#6A2468"), Color.parseColor("#B83A6A"),
+            Color.parseColor("#EE6A50"), Color.parseColor("#B8503F"), Color.parseColor("#5A1E3C")
+        )
+        val stops = floatArrayOf(0f, 0.2f, 0.4f, 0.65f, 0.88f, 1f)
+        side.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), sky, stops, Shader.TileMode.CLAMP)
         scrim.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), scrimTop, scrimBottom, Shader.TileMode.CLAMP)
         fallback.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
@@ -76,7 +84,12 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
 
     override fun onDraw(c: Canvas) {
         val d = art
-        if (d != null) d.draw(c) else c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fallback)
+        if (d != null) {
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), side)
+            d.draw(c)
+        } else {
+            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fallback)
+        }
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
     }
 }
@@ -216,6 +229,122 @@ class AddTile(ctx: Context) : View(ctx) {
     }
 
     private val tmp = Path()
+}
+
+/** Ana ekrandaki "Yetkili giriş" karosu. Giriş yapılmışsa yeşil görünür. */
+class LoginTile(ctx: Context) : View(ctx) {
+    private val p = Paint()
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = pixelFont()
+    }
+    private val tmp = Path()
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val on = Auth.unlocked
+        val u = max(2f, w / 40f)
+        p.color = if (on) Pal.GREEN_BG else Pal.PANEL
+        pixelPath(tmp, 0f, 0f, w, h, u * 2f)
+        c.drawPath(tmp, p)
+        p.color = if (on) Pal.GREEN else Pal.LINE
+        var x = u * 3f
+        while (x < w - u * 4f) {
+            c.drawRect(x, u, x + u * 2f, u * 2f, p)
+            c.drawRect(x, h - u * 2f, x + u * 2f, h - u, p)
+            x += u * 4f
+        }
+        var y = u * 3f
+        while (y < h - u * 4f) {
+            c.drawRect(u, y, u * 2f, y + u * 2f, p)
+            c.drawRect(w - u * 2f, y, w - u, y + u * 2f, p)
+            y += u * 4f
+        }
+        // anahtar: halka + sap + iki diş
+        val cx = w / 2f
+        val cy = h * 0.40f
+        val a = u * 2.2f
+        p.color = if (on) Pal.GREEN else Pal.ACCENT
+        c.drawRect(cx - a * 4f, cy - a * 1.5f, cx - a, cy + a * 1.5f, p)
+        p.color = if (on) Pal.GREEN_BG else Pal.PANEL
+        c.drawRect(cx - a * 3f, cy - a * 0.5f, cx - a * 2f, cy + a * 0.5f, p)
+        p.color = if (on) Pal.GREEN else Pal.ACCENT
+        c.drawRect(cx - a, cy - a * 0.5f, cx + a * 4f, cy + a * 0.5f, p)
+        c.drawRect(cx + a * 2f, cy + a * 0.5f, cx + a * 3f, cy + a * 1.8f, p)
+        c.drawRect(cx + a * 3.5f, cy + a * 0.5f, cx + a * 4f, cy + a * 1.5f, p)
+        txt.color = if (on) Pal.GREEN else Pal.TEXT
+        txt.textSize = h * 0.105f
+        c.drawText(if (on) "Giriş açık" else "Yetkili giriş", cx, h * 0.84f, txt)
+    }
+}
+
+/** Kurulum kartının üstündeki ince ilerleme şeridi: her adım bir parça. */
+class SegBar(ctx: Context, private val done: List<Boolean>, private val cur: Int) : View(ctx) {
+    private val p = Paint()
+
+    override fun onDraw(c: Canvas) {
+        val n = done.size
+        if (n == 0) return
+        val gap = context.dpf(5f)
+        val w = (width - gap * (n - 1)) / n
+        for (i in 0 until n) {
+            p.color = when {
+                done[i] -> Pal.GREEN
+                i == cur -> Pal.ACCENT
+                else -> Pal.CARD_HI
+            }
+            val x = i * (w + gap)
+            c.drawRect(x, 0f, x + w, height.toFloat(), p)
+        }
+    }
+}
+
+/** Kurulum adımlarının piksel resimleri (izin, bildirim, pil, bağlantı, oyun). */
+class StepArt(ctx: Context, private val kind: Int, private val state: Int) : View(ctx) {
+    private val p = Paint()
+
+    private val art = arrayOf(
+        arrayOf(
+            "..########", "..#......#", "..#......#", "######...#", "#....#...#",
+            "#....#####", "#....#....", "######...."
+        ),
+        arrayOf(
+            "....##....", "...####...", "..######..", "..######..", ".########.",
+            ".########.", "##########", "..........", "....##...."
+        ),
+        arrayOf(
+            "..........", ".########.", "##......##", "#.####..##", "#.####..##",
+            "#.####..##", "##......##", ".########."
+        ),
+        arrayOf(
+            "..#....#..", "..#....#..", ".########.", ".########.", ".########.",
+            "..######..", "...####...", "....##....", "....##...."
+        ),
+        arrayOf(
+            "##########", "#........#", "#...##...#", "#...##...#", "#.######.#",
+            "#.######.#", "#...##...#", "#...##...#", "#........#", "##########"
+        )
+    )
+
+    override fun onDraw(c: Canvas) {
+        val g = art[kind.coerceIn(0, art.lastIndex)]
+        val cols = 10
+        val cell = min(width / cols.toFloat(), height / g.size.toFloat())
+        val ox = (width - cell * cols) / 2f
+        val oy = (height - cell * g.size) / 2f
+        val shadow = cell * 0.18f
+        for (pass in 0..1) {
+            p.color = if (pass == 0) Pal.SHADOW else if (state == 2) Pal.GREEN else Pal.ACCENT
+            val off = if (pass == 0) shadow else 0f
+            for (r in g.indices) for (col in g[r].indices) {
+                if (g[r][col] != '#') continue
+                val x = ox + col * cell + off
+                val y = oy + r * cell + off
+                c.drawRect(x, y, x + cell, y + cell, p)
+            }
+        }
+    }
 }
 
 /** Görünümü yavaşça aşağı yukarı sallar (görünüm ekrandan kalkınca durur). */

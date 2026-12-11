@@ -7,6 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -102,6 +103,7 @@ class GameSession(
     }
 
     init {
+        Auth.init(svc)
         measureScreen()
         sendScreen()
         km = store.keymap(pkg, portrait)
@@ -367,7 +369,7 @@ class GameSession(
 
     // ---------- halka / tetik görünümü ----------
 
-    private inner class El(val isRing: Boolean, val elId: Int, val own: Boolean = false) : View(svc) {
+    private inner class El(val isRing: Boolean, val elId: Int, val own: Boolean = false, val macroPt: Boolean = false) : View(svc) {
         var rPx = 0f
         var title = ""
         var sub = ""
@@ -389,6 +391,7 @@ class GameSession(
             textAlign = Paint.Align.CENTER
         }
         private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val diamond = Path()
 
         fun winW(): Int = (2 * rPx).toInt() + 2 * pad
         fun winH(): Int = (2 * rPx).toInt() + 2 * pad + extra
@@ -397,11 +400,33 @@ class GameSession(
 
         private fun handleAngle(): Double = if (isRing) Math.toRadians(40.0) else Math.toRadians(140.0)
 
+        private fun drawMacroPoint(c: Canvas, cx: Float, cy: Float, a: Int) {
+            val s = rPx * 0.62f
+            diamond.reset()
+            diamond.moveTo(cx, cy - s); diamond.lineTo(cx + s, cy); diamond.lineTo(cx, cy + s); diamond.lineTo(cx - s, cy)
+            diamond.close()
+            fill.color = Color.argb(if (edit) 70 else (a * 0.18f).toInt(), 255, 154, 92)
+            c.drawPath(diamond, fill)
+            line.color = if (isSel) Pal.CREAM else Color.argb(a, 255, 154, 92)
+            line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
+            line.pathEffect = null
+            c.drawPath(diamond, line)
+            fill.color = Color.argb(a, 255, 154, 92)
+            c.drawCircle(cx, cy, dp(3).toFloat(), fill)
+            txt.letterSpacing = 0f
+            txt.textSize = dp(11).toFloat()
+            txt.color = Color.argb(a, 255, 244, 250)
+            c.drawText(title, cx, cy - s - dp(5), txt)
+            txt.textSize = dp(12).toFloat()
+            c.drawText(below, cx, cy + rPx + dp(20), txt)
+        }
+
         override fun onDraw(c: Canvas) {
             if (faint) return
             val cx = pad + rPx
             val cy = pad + rPx
             val a = if (edit) 255 else (store.opacity() * 255 / 100)
+            if (macroPt) { drawMacroPoint(c, cx, cy, a); return }
             val refPoint = ref && !isRing
             if (!refPoint) {
                 fill.color = Color.argb(if (firing) 140 else if (edit) 70 else (a * 0.14f).toInt(), 255, 111, 168)
@@ -525,7 +550,7 @@ class GameSession(
                     downAt = System.currentTimeMillis()
                     val hx = pad + rPx + (rPx * cos(handleAngle())).toFloat()
                     val hy = pad + rPx + (rPx * sin(handleAngle())).toFloat()
-                    mode = if (!(ref && !isRing) && hypot(e.x - hx, e.y - hy) <= dp(26)) 2 else 1
+                    mode = if (!(ref && !isRing) && !macroPt && hypot(e.x - hx, e.y - hy) <= dp(26)) 2 else 1
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - rx
@@ -592,13 +617,17 @@ class GameSession(
         }
     }
 
-    private fun elKey(e: El): String = (if (e.own) "r" else if (e.isRing) "m" else "t") + e.elId
+    private fun elKey(e: El): String = (if (e.macroPt) "p" else if (e.own) "r" else if (e.isRing) "m" else "t") + e.elId
 
     private fun refreshEl(e: El) {
         e.edit = editing
         e.faint = elementsHidden && !editing
         e.isSel = editing && elKey(e) == selectedKey
-        if (e.own) {
+        if (e.macroPt) {
+            val m = km.macroById(e.elId) ?: return
+            e.title = "M${m.id}"
+            e.below = "${m.cps} CPS"
+        } else if (e.own) {
             val t = km.tetikById(e.elId) ?: return
             e.title = t.id.toString()
             e.below = "${t.cps} CPS"
@@ -643,6 +672,7 @@ class GameSession(
         }
         for (m in km.macros) if (m.hasRing) addEl(true, m.id, m.x, m.y, m.r)
         for (t in km.tetiks) if (t.macro == -1) addEl(true, t.id, t.rx, t.ry, t.rr, true)
+        for (m in km.macros) addEl(false, m.id, m.px, m.py, 0f, false, true)
         for (t in km.tetiks) addEl(false, t.id, t.x, t.y, t.r)
         refreshEls()
         syncEmpty()
@@ -661,6 +691,12 @@ class GameSession(
             for (t in km.tetiks) {
                 val a = (if (t.macro == -1) findEl("r${t.id}") else findEl("m${t.macro}")) ?: continue
                 val b = findEl("t${t.id}") ?: continue
+                c.drawLine(a.centerX(), a.centerY(), b.centerX(), b.centerY(), ln)
+            }
+            for (m in km.macros) {
+                if (!m.hasRing) continue
+                val a = findEl("m${m.id}") ?: continue
+                val b = findEl("p${m.id}") ?: continue
                 c.drawLine(a.centerX(), a.centerY(), b.centerX(), b.centerY(), ln)
             }
         }
@@ -696,10 +732,11 @@ class GameSession(
         if (addWin(col, params(w, h, (screenW - w) / 2, (screenH - h) / 2 - dp(20)))) emptyCard = col
     }
 
-    private fun addEl(isRing: Boolean, id: Int, fx: Float, fy: Float, fr: Float, own: Boolean = false) {
-        val e = El(isRing, id, own)
+    private fun addEl(isRing: Boolean, id: Int, fx: Float, fy: Float, fr: Float, own: Boolean = false, macroPt: Boolean = false) {
+        val e = El(isRing, id, own, macroPt)
         e.rPx = (fr * base).coerceIn(dp(26).toFloat(), dp(130).toFloat())
-        if (!isRing && km.tetikById(id)?.macro == -1) e.rPx = dp(34).toFloat()
+        if (macroPt) e.rPx = dp(30).toFloat()
+        else if (!isRing && km.tetikById(id)?.macro == -1) e.rPx = dp(34).toFloat()
         val cx = fx * screenW
         val cy = fy * screenH
         e.p = params(e.winW(), e.winH(), (cx - e.pad - e.rPx).toInt(), (cy - e.pad - e.rPx).toInt())
@@ -712,7 +749,9 @@ class GameSession(
         val fx = (e.centerX() / screenW).coerceIn(0f, 1f)
         val fy = (e.centerY() / screenH).coerceIn(0f, 1f)
         val fr = e.rPx / base
-        if (e.own) {
+        if (e.macroPt) {
+            km.macroById(e.elId)?.let { it.px = fx; it.py = fy }
+        } else if (e.own) {
             km.tetikById(e.elId)?.let { it.rx = fx; it.ry = fy; it.rr = fr }
             sendRings()
         } else if (e.isRing) {
@@ -729,7 +768,10 @@ class GameSession(
         selectedKey = elKey(e)
         refreshEls()
         val left = e.centerX() > screenW / 2f
-        if (e.own) {
+        if (e.macroPt) {
+            val m = km.macroById(e.elId) ?: return
+            showMacroSettings(m, left)
+        } else if (e.own) {
             val t = km.tetikById(e.elId) ?: return
             showTetik(t, left)
         } else if (e.isRing) {
@@ -752,7 +794,13 @@ class GameSession(
         cmd.send("TAP ${tx(t)} ${ty(t)} $holdMs")
     }
 
-    private fun tDown(t: Tetik, once: Boolean) {
+    /** Tetiğin gerçekten çalışacağı hız: yetkili giriş yoksa 49'u, makro içindeyse makro sınırını aşmaz. */
+    private fun cpsOf(t: Tetik, cap: Int = Keymap.MAX_CPS): Int {
+        val lim = if (Auth.unlocked) Keymap.MAX_CPS else Keymap.FREE_CPS
+        return min(t.cps, min(lim, cap))
+    }
+
+    private fun tDown(t: Tetik, once: Boolean, cap: Int = Keymap.MAX_CPS) {
         if (once) {
             when (t.mode) {
                 TMode.BASILI -> tap(t, 120)
@@ -763,7 +811,7 @@ class GameSession(
             return
         }
         when (t.mode) {
-            TMode.SERI -> cmd.send("BURST t${t.id} ${tx(t)} ${ty(t)} ${t.cps}")
+            TMode.SERI -> cmd.send("BURST t${t.id} ${tx(t)} ${ty(t)} ${cpsOf(t, cap)}")
             TMode.BASILI -> cmd.send("DOWN t${t.id} ${tx(t)} ${ty(t)}")
             TMode.TEK -> tap(t, 28)
             TMode.CIFT -> { tap(t, 28); handler.postDelayed({ tap(t, 28) }, 110) }
@@ -784,42 +832,62 @@ class GameSession(
         }
     }
 
+    // Makronun kendi dokunma noktası: en fazla 10 CPS ile basar.
+    private fun mpx(m: Macro): Int = (m.px * screenW).toInt()
+    private fun mpy(m: Macro): Int = (m.py * screenH).toInt()
+
+    private fun mDown(m: Macro, once: Boolean) {
+        if (once) cmd.send("TAP ${mpx(m)} ${mpy(m)} 28")
+        else cmd.send("BURST mp${m.id} ${mpx(m)} ${mpy(m)} ${m.cps.coerceIn(Keymap.MIN_CPS, Keymap.MAX_MACRO_CPS)}")
+    }
+
+    private fun mUp(m: Macro, once: Boolean) {
+        if (!once) cmd.send("STOP mp${m.id}")
+    }
+
+    private fun macroStart(m: Macro, once: Boolean) {
+        mDown(m, once)
+        for (t in macroTetiks(m.id)) tDown(t, once, Keymap.MAX_MACRO_CPS)
+    }
+
+    private fun macroStop(m: Macro, once: Boolean) {
+        mUp(m, once)
+        for (t in macroTetiks(m.id)) tUp(t, once)
+    }
+
     private fun macroPress(m: Macro) {
-        val list = macroTetiks(m.id)
         when (m.mode) {
-            MMode.ONCE -> for (t in list) tDown(t, true)
-            MMode.HOLD -> for (t in list) tDown(t, false)
+            MMode.ONCE -> macroStart(m, true)
+            MMode.HOLD -> macroStart(m, false)
             else -> {
                 if (toggled.contains(m.id)) {
                     toggled.remove(m.id)
-                    for (t in list) tUp(t, false)
+                    macroStop(m, false)
                 } else {
                     toggled.add(m.id)
-                    for (t in list) tDown(t, false)
+                    macroStart(m, false)
                 }
             }
         }
     }
 
     private fun macroRelease(m: Macro) {
-        val list = macroTetiks(m.id)
         when (m.mode) {
-            MMode.ONCE -> for (t in list) tUp(t, true)
-            MMode.HOLD -> for (t in list) tUp(t, false)
+            MMode.ONCE -> macroStop(m, true)
+            MMode.HOLD -> macroStop(m, false)
             else -> {}
         }
     }
 
     /** Menüden başlat/durdur (halkası olmayan makrolar için). */
     private fun menuToggle(m: Macro): Boolean {
-        val list = macroTetiks(m.id)
         return if (toggled.contains(m.id)) {
             toggled.remove(m.id)
-            for (t in list) tUp(t, false)
+            macroStop(m, false)
             false
         } else {
             toggled.add(m.id)
-            for (t in list) tDown(t, false)
+            macroStart(m, false)
             true
         }
     }
@@ -1296,18 +1364,22 @@ class GameSession(
         hz.addView(tvw(" CPS", 14f, Pal.GRAY, 0.15f))
         body.addView(hz, lp(match(), wrap(), 0f, 0, 12, 0, 0))
 
-        // 50 CPS ve üzeri kilitli: oraya geçmeden önce yetkili giriş istenir.
-        val cpsLimit = 50
+        // 50 CPS ve üzeri yetkili girişe bağlı. Girişsiz 49'da durur, kısa bir uyarı çıkar.
         lateinit var cpsBar: SlashBar
+        var warnShown = false
         fun applyCps(v: Int) {
             t.cps = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_CPS)
             cpsBar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
         }
         fun requestCps(v: Int) {
             val target = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_CPS)
-            if (target < cpsLimit || Auth.unlocked) { applyCps(target); return }
-            redWarn(body, "50 CPS ve üzeri için yetkili giriş gerekir.")
-            showAuthGate(left, onSuccess = { applyCps(target) }, onCancel = { applyCps(min(t.cps, cpsLimit - 1)) })
+            if (target <= Keymap.FREE_CPS || Auth.unlocked) { applyCps(target); return }
+            applyCps(Keymap.FREE_CPS)
+            if (!warnShown) {
+                warnShown = true
+                redWarn(body, "50 CPS ve üzeri kilitli. Ana ekrandaki Yetkili giriş ile açılır.")
+                handler.postDelayed({ warnShown = false }, 2400)
+            }
         }
         cpsBar = SlashBar(svc, Keymap.MIN_CPS, Keymap.MAX_CPS, t.cps) { v -> requestCps(v) }
         val minus = glyph(G.MINUS, 40, Color.WHITE)
@@ -1322,7 +1394,7 @@ class GameSession(
         sl.addView(plus, lp(dp(40), dp(40), 0f, 10, 0, 0, 0))
         body.addView(sl, lp(match(), wrap(), 0f, 0, 6, 0, 0))
         body.addView(
-            tvw(if (Auth.unlocked) "Saniyedeki dokunma sayısı. Yetkili giriş açık: 99'a kadar." else "Saniyedeki dokunma sayısı. 50 ve üzeri yetkili giriş ister.", 14f, Pal.GRAY),
+            tvw(if (Auth.unlocked) "Saniyedeki dokunma sayısı. Yetkili giriş açık, 99'a kadar." else "Saniyedeki dokunma sayısı. 50 ve üzeri için yetkili giriş gerekir.", 14f, Pal.GRAY),
             lp(wrap(), wrap(), 0f, 0, 6, 0, 0)
         )
 
@@ -1336,64 +1408,6 @@ class GameSession(
         val ok = CButton(svc, "Tamam", true, 15f)
         ok.setOnClickListener { closeSheet(); selectedKey = ""; refreshEls() }
         setSheet(left, page(left, body, twoButtons(del, ok)))
-    }
-
-    // ---- yetkili giriş ----
-
-    /**
-     * Mevcut sheet içeriğinin üstüne kısa süreli bir giriş ekranı açar. Başarılı girişte
-     * Auth.unlocked true olur ve onSuccess çağrılır; iptalde onCancel çağrılır.
-     */
-    private fun showAuthGate(left: Boolean, onSuccess: () -> Unit, onCancel: () -> Unit) {
-        val body = vbox()
-        val head = hbox()
-        head.addView(tvw("Yetkili giriş", 22f))
-        head.addView(View(svc), LinearLayout.LayoutParams(0, 1, 1f))
-        head.addView(closeGlyph())
-        body.addView(head)
-        body.addView(tvw("Bu özellik için yetkili hesap bilgilerini gir.", 14f, Pal.GRAY), lp(match(), wrap(), 0f, 0, 10, 0, 16))
-
-        fun field(hint: String, password: Boolean): EditText {
-            val et = EditText(svc)
-            et.hint = hint
-            et.setHintTextColor(Pal.DIM)
-            et.setTextColor(Color.WHITE)
-            et.background = svc.chamfer(Pal.CARD, Pal.LINE, 8)
-            et.setPadding(dp(14), dp(12), dp(14), dp(12))
-            et.setSingleLine(true)
-            if (password) et.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            return et
-        }
-        val userEt = field("Kullanıcı adı", false)
-        val passEt = field("Şifre", true)
-        passEt.imeOptions = EditorInfo.IME_ACTION_DONE
-        body.addView(userEt, lp(match(), wrap(), 0f, 0, 0, 0, 10))
-        body.addView(passEt, lp(match(), wrap(), 0f, 0, 0, 0, 0))
-
-        val cancel = CButton(svc, "Vazgeç", false, 15f)
-        val ok = CButton(svc, "Giriş yap", true, 15f)
-        fun attempt() {
-            val u = userEt.text.toString().trim()
-            val p = passEt.text.toString()
-            if (Auth.tryLogin(u, p)) {
-                try { imm.hideSoftInputFromWindow(passEt.windowToken, 0) } catch (e: Exception) { }
-                setSheetFocusable(false)
-                toast("Yetkili giriş başarılı.")
-                onSuccess()
-            } else {
-                redWarn(body, "Kullanıcı adı ya da şifre yanlış.")
-            }
-        }
-        passEt.setOnEditorActionListener { _, _, _ -> attempt(); true }
-        ok.setOnClickListener { attempt() }
-        cancel.setOnClickListener {
-            try { imm.hideSoftInputFromWindow(passEt.windowToken, 0) } catch (e: Exception) { }
-            setSheetFocusable(false)
-            onCancel()
-        }
-        setSheet(left, page(left, body, twoButtons(cancel, ok)))
-        setSheetFocusable(true)
-        handler.postDelayed({ try { userEt.requestFocus(); imm.showSoftInput(userEt, 0) } catch (e: Exception) { } }, 200)
     }
 
     // ---- makro listesi (görüntü 1) ----
@@ -1466,7 +1480,7 @@ class GameSession(
             body.addView(row, lp(match(), wrap(), 0f, 0, 12, 0, 0))
         }
         body.addView(
-            tvw("Bir oyunda ${Keymap.MAX_MACRO} makro olabilir. Tetiğin önce hangisine dokunacağı kendi panelinden seçilir.", 14f, Pal.GRAY),
+            tvw("Bir oyunda ${Keymap.MAX_MACRO} makro olabilir. Her makronun kendi halkası ve turuncu dokunma noktası vardır, hızı en fazla ${Keymap.MAX_MACRO_CPS} CPS.", 14f, Pal.GRAY),
             lp(match(), wrap(), 0f, 0, 12, 0, 0)
         )
 
@@ -1513,6 +1527,34 @@ class GameSession(
         }
         body.addView(chips)
         body.addView(tvw(MMode.desc(m.mode), 15f, Pal.GRAY), lp(match(), wrap(), 0f, 0, 10, 0, 0))
+
+        val hz = hbox()
+        hz.addView(tvw("Hız", 14f, Pal.GRAY, 0.2f), LinearLayout.LayoutParams(0, wrap(), 1f))
+        val cpsText = tvw("${m.cps}", 34f)
+        hz.addView(cpsText)
+        hz.addView(tvw(" CPS", 14f, Pal.GRAY, 0.15f))
+        body.addView(hz, lp(match(), wrap(), 0f, 0, 14, 0, 0))
+        lateinit var bar: SlashBar
+        fun setCps(v: Int) {
+            m.cps = v.coerceIn(Keymap.MIN_CPS, Keymap.MAX_MACRO_CPS)
+            bar.set(m.cps); cpsText.text = m.cps.toString(); refreshEls()
+        }
+        bar = SlashBar(svc, Keymap.MIN_CPS, Keymap.MAX_MACRO_CPS, m.cps) { v -> setCps(v) }
+        val minus = glyph(G.MINUS, 40, Color.WHITE)
+        minus.background = svc.chamfer(Pal.PANEL, Pal.LINE, 6)
+        val plus = glyph(G.PLUS, 40, Color.WHITE)
+        plus.background = svc.chamfer(Pal.PANEL, Pal.LINE, 6)
+        minus.setOnClickListener { setCps(m.cps - 1) }
+        plus.setOnClickListener { setCps(m.cps + 1) }
+        val sl = hbox()
+        sl.addView(minus, lp(dp(40), dp(40), 0f, 0, 0, 10, 0))
+        sl.addView(bar, LinearLayout.LayoutParams(0, dp(34), 1f))
+        sl.addView(plus, lp(dp(40), dp(40), 0f, 10, 0, 0, 0))
+        body.addView(sl, lp(match(), wrap(), 0f, 0, 6, 0, 0))
+        body.addView(
+            tvw("Makro en fazla ${Keymap.MAX_MACRO_CPS} CPS ile basar. Turuncu noktayı basılacak yere sürükle.", 14f, Pal.GRAY),
+            lp(wrap(), wrap(), 0f, 0, 6, 0, 0)
+        )
 
         val del = CButton(svc, "Sil", false, 15f)
         del.setOnClickListener {

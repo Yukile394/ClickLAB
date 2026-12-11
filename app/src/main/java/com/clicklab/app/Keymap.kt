@@ -92,7 +92,11 @@ class Macro(
     var hasRing: Boolean,
     var x: Float,
     var y: Float,
-    var r: Float
+    var r: Float,
+    // Makronun kendi dokunma noktası ve hızı. Makro en fazla MAX_MACRO_CPS hızında çalışır.
+    var cps: Int = Keymap.MAX_MACRO_CPS,
+    var px: Float = -1f,
+    var py: Float = -1f
 )
 
 class Keymap {
@@ -101,6 +105,9 @@ class Keymap {
         const val MAX_MACRO = 4
         const val MIN_CPS = 1
         const val MAX_CPS = 99
+        const val MAX_MACRO_CPS = 10
+        /** Yetkili giriş olmadan çıkılabilecek en yüksek tetik hızı. */
+        const val FREE_CPS = 49
 
         fun fromJson(raw: String?): Keymap {
             val km = Keymap()
@@ -114,7 +121,9 @@ class Keymap {
                         Macro(
                             j.getInt("i"), j.optString("n", "Makro"), j.optInt("md", MMode.HOLD),
                             j.optBoolean("ring", true), j.optDouble("x", 0.2).toFloat(),
-                            j.optDouble("y", 0.5).toFloat(), j.optDouble("r", 0.1).toFloat()
+                            j.optDouble("y", 0.5).toFloat(), j.optDouble("r", 0.1).toFloat(),
+                            j.optInt("c", MAX_MACRO_CPS).coerceIn(MIN_CPS, MAX_MACRO_CPS),
+                            j.optDouble("px", -1.0).toFloat(), j.optDouble("py", -1.0).toFloat()
                         )
                     )
                 }
@@ -174,8 +183,14 @@ class Keymap {
     fun sanitize() {
         while (macros.size > MAX_MACRO) macros.removeAt(macros.size - 1)
         while (tetiks.size > MAX_TETIK) tetiks.removeAt(tetiks.size - 1)
-        for (m in macros) {
+        for ((k, m) in macros.withIndex()) {
             m.x = m.x.coerceIn(0f, 1f); m.y = m.y.coerceIn(0f, 1f); m.r = m.r.coerceIn(0.04f, 0.3f)
+            m.cps = m.cps.coerceIn(MIN_CPS, MAX_MACRO_CPS)
+            if (m.px < 0f || m.py < 0f) {
+                m.px = (0.7f - k * 0.08f).coerceIn(0.05f, 0.95f)
+                m.py = (0.3f + k * 0.1f).coerceIn(0.1f, 0.9f)
+            }
+            m.px = m.px.coerceIn(0f, 1f); m.py = m.py.coerceIn(0f, 1f)
         }
         for (t in tetiks) {
             t.x = t.x.coerceIn(0f, 1f); t.y = t.y.coerceIn(0f, 1f); t.r = t.r.coerceIn(0.04f, 0.3f)
@@ -201,6 +216,7 @@ class Keymap {
             val j = JSONObject()
             j.put("i", m.id); j.put("n", m.name); j.put("md", m.mode); j.put("ring", m.hasRing)
             j.put("x", m.x.toDouble()); j.put("y", m.y.toDouble()); j.put("r", m.r.toDouble())
+            j.put("c", m.cps); j.put("px", m.px.toDouble()); j.put("py", m.py.toDouble())
             ms.put(j)
         }
         val ts = JSONArray()

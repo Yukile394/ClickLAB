@@ -92,6 +92,7 @@ class MainActivity : Activity() {
     @Volatile private var active = false
     private var pickerGames = true
     private var pickerQuery = ""
+    private var setupPick = -1
 
     private val hubListener: () -> Unit = {
         active = Hub.active
@@ -103,6 +104,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        Auth.init(this)
         window.setDecorFitsSystemWindows(false)
         val lpw = window.attributes
         lpw.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -349,53 +351,90 @@ class MainActivity : Activity() {
 
     // ---------- kurulum ekranı ----------
 
+    private fun setupSteps(): List<Step> = listOf(
+        Step("Üstte göster", "İzin verildi",
+            "Halkaların ve ClickLab düğmesinin oyunun üstünde çizilebilmesi için gerekli.", "İzin ver", hasOverlay()) { requestOverlay() },
+        Step("Bildirimler", "İzin verildi",
+            "ClickLab çalışırken bildirimde görünür. Kablosuz eşleme kodunu da buraya yazarsın.", "İzin ver", hasNotif()) { requestNotif() },
+        Step("Pil", "Kısıtlama yok",
+            "Pil kısıtlaması açık kalırsa uzun oyunlarda ClickLab kapanabilir.", "İzin ver", batteryOk() || store.batterySeen()) { requestBattery() },
+        Step("Etkinleştir", "ClickLab aktif",
+            "Kablosuz hata ayıklama ile telefonu bir kez eşle. Sonra kendiliğinden hatırlar.", "Etkinleştir", active) { go(1) },
+        Step("Oyun seç", "Oyun eklendi",
+            "ClickLab sadece kitaplığına eklediğin oyunlarda çalışır.", "Oyun ekle", store.games().isNotEmpty()) { openPicker() }
+    )
+
     private fun setupView(): View {
-        val steps = listOf(
-            Step("Diğer uygulamaların üzerinde göster", "İzin verildi",
-                "ClickLab'ın oyunun üstünde çizim yapması için gerekli.", "İzin ver", hasOverlay()) { requestOverlay() },
-            Step("Bildirimler", "İzin verildi",
-                "ClickLab'ın çalıştığını gösterir. Kablosuz eşleme için de gerekir.", "İzin ver", hasNotif()) { requestNotif() },
-            Step("Pil", "Kısıtlama yok",
-                "Uzun oyunların yarıda kesilmesini önler.", "İzin ver", batteryOk() || store.batterySeen()) { requestBattery() },
-            Step("ClickLab'ı etkinleştir", "ClickLab aktif.",
-                "Kablosuz hata ayıklama ile bir kez eşle.", "Etkinleştir", active) { go(1) },
-            Step("Oyunlarını ekle", "Oyun eklendi.",
-                "ClickLab yalnızca kitaplığından başlattığın oyunlarda çalışır.", "Oyun ekle", store.games().isNotEmpty()) { openPicker() }
-        )
-        val current = steps.indexOfFirst { !it.done }
+        val steps = setupSteps()
+        val firstOpen = steps.indexOfFirst { !it.done }.let { if (it < 0) steps.lastIndex else it }
+        val cur = if (setupPick in steps.indices) setupPick else firstOpen
+        val doneCount = steps.count { it.done }
 
         val root = hbox()
-        root.gravity = Gravity.CENTER_VERTICAL
-        val left = vbox()
-        left.background = panel()
-        left.setPadding(dp(18), dp(16), dp(18), dp(18))
-        left.addView(wordmark())
-        left.addView(DiagramView(this), lp(match, dp(150), 0f, 0, 14, 0, 0))
-        left.addView(
-            tv("Bir başparmağınla halkayı basılı tut. Diğer başparmağın hareket ederken ClickLab oyunun düğmesine senin yerine basar.",
-                13f, Pal.GRAY),
-            lp(match, wrap, 0f, 0, 12, 0, 0)
-        )
-        root.addView(left, LinearLayout.LayoutParams(0, wrap, 0.85f).apply { rightMargin = dp(28) })
 
-        val right = vbox()
-        val head = tv("ClickLab'ı kur", 26f, Pal.CREAM, true)
-        head.typeface = pixelFont()
-        right.addView(head)
-        right.addView(tv("Bunu yalnızca bir kez yaparsın. ${steps.count { it.done }}/${steps.size} tamam.", 14f, Pal.GRAY), lp(wrap, wrap, 0f, 0, 2, 0, 8))
-        val list = vbox()
+        // sol: adım listesi
+        val rail = vbox()
+        rail.addView(wordmark())
+        rail.addView(tv("Kurulum", 30f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 14, 0, 0))
+        rail.addView(tv("$doneCount / ${steps.size} adım hazır", 14f, Pal.GRAY), lp(wrap, wrap, 0f, 0, 2, 0, 12))
         steps.forEachIndexed { i, s ->
-            val state = if (s.done) 2 else if (i == current) 1 else 0
-            val btn = if (state == 1) CButton(this, s.btn, true, 13f).apply { setOnClickListener { s.action() } } else null
-            val sub = if (s.done) s.doneText else s.todoText
-            val subColor = if (s.done) Pal.GREEN else Pal.GRAY
-            list.addView(stepRow(i + 1, s.title, sub, subColor, state, btn), lp(match, wrap, 0f, 0, 0, 0, 8))
+            val row = hbox()
+            row.setPadding(dp(10), dp(7), dp(12), dp(9))
+            row.background = if (i == cur) chamfer(Color.argb(235, 58, 36, 97), Pal.ACCENT, 8, 2f)
+            else chamfer(Color.argb(0, 0, 0, 0), Color.TRANSPARENT, 8, 0f)
+            val st = if (s.done) 2 else if (i == firstOpen) 1 else 0
+            row.addView(PixelBadge(this, i + 1, st), lp(dp(26), dp(26), 0f, 0, 0, 10, 0))
+            val label = tv(s.title, 16f, if (s.done) Pal.GREEN else if (i == cur) Pal.TEXT else Pal.GRAY, true)
+            row.addView(label)
+            row.setOnClickListener { setupPick = i; render() }
+            rail.addView(row, lp(match, wrap, 0f, 0, 0, 0, 4))
         }
-        val sv = ScrollView(this)
-        sv.isVerticalScrollBarEnabled = false
-        sv.addView(list)
-        right.addView(sv, lp(match, 0, 1f, 0, 4, 0, 0))
-        root.addView(right, LinearLayout.LayoutParams(0, match, 1.25f))
+        root.addView(rail, LinearLayout.LayoutParams(0, match, 0.75f).apply { rightMargin = dp(26) })
+
+        // sağ: seçili adımın kartı
+        val s = steps[cur]
+        val card = vbox()
+        card.background = panel(fillAlpha = 220, cut = 16)
+        card.setPadding(dp(22), dp(16), dp(22), dp(18))
+
+        card.addView(SegBar(this, steps.map { it.done }, cur), lp(match, dp(8)))
+
+        val mid = hbox()
+        mid.gravity = Gravity.CENTER_VERTICAL
+        val art = StepArt(this, cur, if (s.done) 2 else 1)
+        mid.addView(art, lp(dp(96), dp(96), 0f, 0, 0, 20, 0))
+        val txt = vbox()
+        txt.addView(tv("ADIM ${cur + 1}", 13f, Pal.PEACH, true).apply { typeface = pixelFont() })
+        txt.addView(tv(s.title, 28f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 3, 0, 0))
+        val desc = tv(if (s.done) s.doneText + "." else s.todoText, 16f, if (s.done) Pal.GREEN else Pal.GRAY)
+        txt.addView(desc, lp(match, wrap, 0f, 0, 8, 0, 0))
+        mid.addView(txt, LinearLayout.LayoutParams(0, wrap, 1f))
+        card.addView(mid, lp(match, 0, 1f, 0, 14, 0, 0))
+
+        val foot = hbox()
+        val prev = CButton(this, "‹", false, 18f)
+        prev.setOnClickListener { setupPick = (cur - 1).coerceAtLeast(0); render() }
+        val next = CButton(this, "›", false, 18f)
+        next.setOnClickListener { setupPick = (cur + 1).coerceAtMost(steps.lastIndex); render() }
+        if (cur == 0) prev.alpha = 0.35f
+        if (cur == steps.lastIndex) next.alpha = 0.35f
+        foot.addView(prev, lp(dp(52), dp(50), 0f, 0, 0, 8, 0))
+        foot.addView(next, lp(dp(52), dp(50), 0f, 0, 0, 0, 0))
+        foot.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
+        if (s.done) {
+            foot.addView(tv("✓ Tamam", 16f, Pal.GREEN, true), lp(wrap, wrap, 0f, 0, 0, 14, 0))
+            if (cur < steps.lastIndex) {
+                val nextBtn = CButton(this, "Sonraki", true, 15f)
+                nextBtn.setOnClickListener { setupPick = cur + 1; render() }
+                foot.addView(nextBtn, lp(dp(140), dp(50)))
+            }
+        } else {
+            val actBtn = CButton(this, s.btn, true, 15f)
+            actBtn.setOnClickListener { s.action() }
+            foot.addView(actBtn, lp(wrap, dp(50)))
+        }
+        card.addView(foot)
+        root.addView(card, LinearLayout.LayoutParams(0, wrap, 1.35f))
         return screen(root, heavy = true)
     }
 
@@ -433,7 +472,10 @@ class MainActivity : Activity() {
         strip.gravity = Gravity.CENTER_VERTICAL
         val add = AddTile(this)
         add.setOnClickListener { openPicker() }
-        strip.addView(add, lp(dp(86), dp(86), 0f, 0, 6, 16, 0))
+        strip.addView(add, lp(dp(86), dp(86), 0f, 0, 6, 12, 0))
+        val login = LoginTile(this)
+        login.setOnClickListener { showLogin() }
+        strip.addView(login, lp(dp(86), dp(86), 0f, 0, 6, 16, 0))
         for (g in games) {
             val selected = g == sel
             val size = if (selected) dp(92) else dp(76)
@@ -483,6 +525,78 @@ class MainActivity : Activity() {
         return screen(col, heavy = false)
     }
 
+
+    private fun showLogin() {
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val box = vbox()
+        box.background = chamfer(Color.rgb(31, 19, 54), Pal.LINE, 14, 2f)
+        box.setPadding(dp(22), dp(18), dp(22), dp(20))
+        box.addView(tv("Yetkili giriş", 22f, Pal.CREAM, true).apply { typeface = pixelFont() })
+
+        fun closeAndRefresh() { dlg.dismiss(); render() }
+
+        if (Auth.unlocked) {
+            box.addView(tv("Giriş açık. 99 CPS'e kadar çıkabilirsin.", 14f, Pal.GREEN), lp(match, wrap, 0f, 0, 8, 0, 14))
+            val row = hbox()
+            val out = CButton(this, "Çıkış yap", false, 15f)
+            out.setOnClickListener { Auth.lock(); closeAndRefresh() }
+            val ok = CButton(this, "Tamam", true, 15f)
+            ok.setOnClickListener { dlg.dismiss() }
+            row.addView(out, lp(0, dp(48), 1f, 0, 0, 8, 0))
+            row.addView(ok, lp(0, dp(48), 1f))
+            box.addView(row)
+        } else {
+            box.addView(tv("50 CPS ve üzeri için gerekli.", 14f, Pal.GRAY), lp(match, wrap, 0f, 0, 6, 0, 12))
+            fun field(hint: String, pass: Boolean): EditText = EditText(this).apply {
+                setHint(hint)
+                setHintTextColor(Pal.DIM)
+                setTextColor(Color.WHITE)
+                setSingleLine(true)
+                background = chamfer(Pal.CARD, Pal.LINE, 8, 2f)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                inputType = if (pass) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            val u = field("Kullanıcı adı", false)
+            val p = field("Şifre", true)
+            p.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            box.addView(u, lp(match, dp(46), 0f, 0, 0, 0, 8))
+            box.addView(p, lp(match, dp(46)))
+            val err = tv("", 13f, Pal.RED, true)
+            err.visibility = View.GONE
+            box.addView(err, lp(match, wrap, 0f, 0, 8, 0, 0))
+            val row = hbox()
+            val cancel = CButton(this, "Vazgeç", false, 15f)
+            cancel.setOnClickListener { dlg.dismiss() }
+            val ok = CButton(this, "Giriş yap", true, 15f)
+            fun attempt() {
+                if (Auth.tryLogin(u.text.toString(), p.text.toString())) {
+                    toast("Yetkili giriş açıldı.")
+                    closeAndRefresh()
+                } else {
+                    err.text = "Kullanıcı adı ya da şifre hatalı."
+                    err.visibility = View.VISIBLE
+                }
+            }
+            ok.setOnClickListener { attempt() }
+            p.setOnEditorActionListener { _, _, _ -> attempt(); true }
+            row.addView(cancel, lp(0, dp(48), 1f, 0, 0, 8, 0))
+            row.addView(ok, lp(0, dp(48), 1.3f))
+            box.addView(row, lp(match, wrap, 0f, 0, 14, 0, 0))
+        }
+
+        val sv = ScrollView(this)
+        sv.isVerticalScrollBarEnabled = false
+        sv.addView(box)
+        dlg.setContentView(sv)
+        dlg.window?.let {
+            it.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            it.setLayout(dp(420), WindowManager.LayoutParams.WRAP_CONTENT)
+            it.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        dlg.show()
+    }
 
     private fun labelOf(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()

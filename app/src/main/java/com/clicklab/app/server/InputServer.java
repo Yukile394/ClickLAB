@@ -438,8 +438,7 @@ public final class InputServer {
                         } else if (code == 0x39) {
                             if (val >= 0) {
                                 trk[cs] = val; down[cs] = true; dirty[cs] = true;
-                                final boolean fw = forward;
-                                synchronized (EV_LOCK) { own[cs] = !fw && (val >= 50000 || EVS.containsValue(cs)); }
+                                synchronized (EV_LOCK) { own[cs] = val >= 50000 || EVS.containsValue(cs); }
                             } else {
                                 if (trk[cs] >= 0) { up[cs] = true; dirty[cs] = true; }
                                 trk[cs] = -1;
@@ -471,6 +470,12 @@ public final class InputServer {
                                             down("R" + i, sp[0], sp[1]);
                                             fwd[i] = true;
                                         }
+                                    } else if (forward) {
+                                        // Kendi tetik vuruşumuz: halkanın içine denk gelse bile oyuna ilet,
+                                        // halka olayı üretme (yoksa vuruş yutuluyordu).
+                                        float[] sp = screenXY(sx[i], sy[i]);
+                                        down("R" + i, sp[0], sp[1]);
+                                        fwd[i] = true;
                                     }
                                 } else if (moved[i]) {
                                     moved[i] = false;
@@ -488,6 +493,7 @@ public final class InputServer {
                                         if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
                                         if (fwd[i]) { fwd[i] = false; up("R" + i); }
                                     } else {
+                                        if (fwd[i]) { fwd[i] = false; up("R" + i); }
                                         synchronized (EV_LOCK) { if (EVS.containsValue(i)) obsDrops++; }
                                     }
                                     own[i] = false;
