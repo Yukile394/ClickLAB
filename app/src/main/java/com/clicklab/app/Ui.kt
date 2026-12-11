@@ -24,20 +24,25 @@ import kotlin.math.min
 import kotlin.math.sin
 
 object Pal {
-    val BG = Color.parseColor("#111315")
-    val PANEL = Color.parseColor("#1A1D21")
-    val CARD = Color.parseColor("#20242A")
-    val CARD_HI = Color.parseColor("#2A2F36")
-    val LINE = Color.parseColor("#333A43")
-    val ACCENT = Color.parseColor("#4F9DF7")
-    val ACCENT_HI = Color.parseColor("#6FB1FF")
-    val ACCENT_LO = Color.parseColor("#3A7FD0")
-    val ACCENT_DIM = Color.parseColor("#1B2D45")
-    val GRAY = Color.parseColor("#98A2AE")
-    val DIM = Color.parseColor("#5B6570")
-    val GREEN = Color.parseColor("#4CC38A")
-    val GREEN_BG = Color.parseColor("#173226")
-    val RED = Color.parseColor("#EF6B6B")
+    val BG = Color.parseColor("#140B24")
+    val PANEL = Color.parseColor("#1F1336")
+    val CARD = Color.parseColor("#2A1A47")
+    val CARD_HI = Color.parseColor("#3A2461")
+    val LINE = Color.parseColor("#6B4A9E")
+    val ACCENT = Color.parseColor("#FF6FA8")
+    val ACCENT_HI = Color.parseColor("#FF9CC6")
+    val ACCENT_LO = Color.parseColor("#C23F7D")
+    val ACCENT_DIM = Color.parseColor("#4A1F44")
+    val GRAY = Color.parseColor("#BBA9DB")
+    val DIM = Color.parseColor("#7D6AA0")
+    val GREEN = Color.parseColor("#8EE6B0")
+    val GREEN_BG = Color.parseColor("#1F4A3A")
+    val RED = Color.parseColor("#FF6B7A")
+    val TEXT = Color.parseColor("#F6EEFF")
+    val CREAM = Color.parseColor("#FFE9A8")
+    val PEACH = Color.parseColor("#FF9A5C")
+    val INK = Color.parseColor("#2A1236")
+    val SHADOW = Color.parseColor("#0D0617")
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -48,7 +53,23 @@ fun String.tr(): String = this
 fun condensedBold(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 fun condensed(): Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
-/** Sol-üst ve sağ-alt köşesi kesik, degrade dolgulu çerçeve. */
+/** Başlık ve düğmelerde kullanılan, piksel hissi veren sabit genişlikli yazı tipi. */
+fun pixelFont(): Typeface = Typeface.create("monospace", Typeface.BOLD)
+
+/** Köşeleri iki basamaklı merdiven gibi kesilmiş dikdörtgen yolu. u = basamak boyu (px). */
+fun pixelPath(p: Path, l: Float, t: Float, r: Float, b: Float, u: Float) {
+    p.reset()
+    val k = min(u, min(r - l, b - t) / 6f)
+    if (k <= 0.5f) { p.addRect(l, t, r, b, Path.Direction.CW); return }
+    p.moveTo(l + 2 * k, t)
+    p.lineTo(r - 2 * k, t); p.lineTo(r - 2 * k, t + k); p.lineTo(r - k, t + k); p.lineTo(r - k, t + 2 * k); p.lineTo(r, t + 2 * k)
+    p.lineTo(r, b - 2 * k); p.lineTo(r - k, b - 2 * k); p.lineTo(r - k, b - k); p.lineTo(r - 2 * k, b - k); p.lineTo(r - 2 * k, b)
+    p.lineTo(l + 2 * k, b); p.lineTo(l + 2 * k, b - k); p.lineTo(l + k, b - k); p.lineTo(l + k, b - 2 * k); p.lineTo(l, b - 2 * k)
+    p.lineTo(l, t + 2 * k); p.lineTo(l + k, t + 2 * k); p.lineTo(l + k, t + k); p.lineTo(l + 2 * k, t + k)
+    p.close()
+}
+
+/** Merdiven köşeli "piksel" panel. İstenirse altında sert bir gölge bandı çizer (düğme görünümü). */
 class Chamfer(
     private val top: Int,
     private val bottom: Int,
@@ -56,24 +77,30 @@ class Chamfer(
     private val cut: Float,
     private val strokeW: Float,
     private val cutTL: Boolean = true,
-    private val cutBR: Boolean = true
+    private val cutBR: Boolean = true,
+    private val shadowColor: Int = 0,
+    private val shadowPx: Float = 0f
 ) : Drawable() {
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val fill = Paint()
+    private val line = Paint().apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.MITER }
     private val path = Path()
 
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
         val half = strokeW / 2f
+        val u = if (cut <= 0f) 0f else Math.round(cut / 4f).toFloat().coerceAtLeast(2f)
         val l = b.left + half
-        val t = b.top + half
         val r = b.right - half
-        val bt = b.bottom - half
-        path.reset()
-        val rad = cut * 0.75f
-        path.addRoundRect(l, t, r, bt, rad, rad, Path.Direction.CW)
-        fill.shader = null
+        var t = b.top + half
+        var bt = b.bottom - half
+        if (shadowPx > 0f && Color.alpha(shadowColor) > 0) {
+            pixelPath(path, l, t + shadowPx, r, bt, u)
+            fill.color = shadowColor
+            canvas.drawPath(path, fill)
+            bt -= shadowPx
+        }
+        pixelPath(path, l, t, r, bt, u)
         fill.color = if (top == bottom) top else Color.rgb(
             (Color.red(top) + Color.red(bottom)) / 2,
             (Color.green(top) + Color.green(bottom)) / 2,
@@ -100,18 +127,22 @@ fun Context.chamfer(fill: Int, stroke: Int = Color.TRANSPARENT, cutDp: Int = 10,
 fun Context.chamferGrad(top: Int, bottom: Int, cutDp: Int = 10): Chamfer =
     Chamfer(top, bottom, Color.TRANSPARENT, dpf(cutDp.toFloat()), 0f)
 
-/** Basınca hafifçe solan, köşesi kesik düğme. */
+/** Basınca bir "piksel" aşağı inen, gölge bantlı düğme. */
 class CButton(ctx: Context, label: String, primary: Boolean, textSp: Float = 15f) : TextView(ctx) {
+    private val press = ctx.dpf(2.5f)
+
     init {
         text = label.tr()
         gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
-        typeface = condensedBold()
-        letterSpacing = 0f
+        setTextColor(if (primary) Pal.INK else Pal.TEXT)
+        typeface = pixelFont()
+        letterSpacing = 0.02f
         setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-        setPadding(ctx.dp(18), ctx.dp(11), ctx.dp(18), ctx.dp(11))
-        background = if (primary) ctx.chamferGrad(Pal.ACCENT, Pal.ACCENT, 10)
-        else ctx.chamfer(Pal.PANEL, Pal.LINE, 10)
+        setPadding(ctx.dp(18), ctx.dp(10), ctx.dp(18), ctx.dp(13))
+        background = if (primary)
+            Chamfer(Pal.ACCENT, Pal.ACCENT, Color.TRANSPARENT, ctx.dpf(10f), 0f, true, true, Pal.ACCENT_LO, ctx.dpf(3f))
+        else
+            Chamfer(Pal.PANEL, Pal.PANEL, Pal.LINE, ctx.dpf(10f), ctx.dpf(2f), true, true, Pal.SHADOW, ctx.dpf(3f))
         isClickable = true
         isFocusable = false
     }
@@ -120,9 +151,8 @@ class CButton(ctx: Context, label: String, primary: Boolean, textSp: Float = 15f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> animate().scaleX(0.96f).scaleY(0.96f).alpha(0.85f).setDuration(80).start()
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(120).start()
+            MotionEvent.ACTION_DOWN -> animate().translationY(press).setDuration(50).start()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> animate().translationY(0f).setDuration(90).start()
         }
         return super.onTouchEvent(e)
     }
@@ -496,7 +526,7 @@ class DiagramView(ctx: Context) : View(ctx) {
         // zemin blokları
         p.style = Paint.Style.STROKE
         p.strokeWidth = context.dpf(1f)
-        p.color = Color.parseColor("#262B32")
+        p.color = Pal.CARD_HI
         val bs = h * 0.11f
         var gx = w * 0.04f
         while (gx < w * 0.96f) {

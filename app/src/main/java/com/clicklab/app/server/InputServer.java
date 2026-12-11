@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 5;
+    static final int VERSION = 6;
 
     private static final class Inj {
         String name;
@@ -309,12 +309,22 @@ public final class InputServer {
      * oyuna iletmeyiz, diğerlerini sistem enjeksiyonuyla (tek tutarlı akış olarak) Android'e geri veririz.
      * Yakalama başarısız olursa yalnızca izleme yapılır (halka dokunuşu oyuna da gider).
      */
-    static void grab(boolean on) {
+    private static volatile boolean grabNow = false;
+
+    static void grab(boolean on) { grab(on, false); }
+
+    /**
+     * immediate=true: parmak yokken (örn. düzenlemeden dönüşte) yakalamayı ilk dokunuşu beklemeden başlatır.
+     * Aksi halde ilk dokunuş yakalama devreye girmeden oyuna gider; halka oyunun düğmesinin üstündeyse
+     * gerçek parmak ile enjekte edilen dokunuşlar çakışıp oyunun dokunmatiği takılıyordu.
+     */
+    static void grab(boolean on, boolean immediate) {
         synchronized (G_LOCK) {
             if (on) {
                 if (gThread != null && gThread.isAlive()) return;
                 if (!evReady) return;
                 lastCmd = System.currentTimeMillis();
+                grabNow = immediate;
                 final String path = evPath;
                 Thread t = new Thread(new Runnable() {
                     @Override
@@ -391,6 +401,12 @@ public final class InputServer {
             boolean wantGrab = !INJS.isEmpty() && scrW > 0 && scrH > 0;
             fwdFail = 0;
             gForward = false;
+            if (wantGrab && grabNow) {
+                grabNow = false;
+                wantGrab = false;
+                forward = tryGrab(in);
+                gForward = forward;
+            }
             final int sz = android.os.Process.is64Bit() ? 24 : 16;
             final int n = evMaxSlot + 1;
             int[] trk = new int[n], sx = new int[n], sy = new int[n];
@@ -713,7 +729,7 @@ public final class InputServer {
                             }
                         });
                     } else if (c.equals("GRAB") && p.length >= 2) {
-                        grab(p[1].equals("1"));
+                        grab(p[1].equals("1") || p[1].equals("2"), p[1].equals("2"));
                     } else if (c.equals("RINGCLR")) {
                         synchronized (RING_LOCK) { RINGS.clear(); RCOUNT.clear(); }
                     } else if (c.equals("RING") && p.length >= 5) {

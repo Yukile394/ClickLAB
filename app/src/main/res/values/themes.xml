@@ -1,8 +1,8 @@
 <resources>
     <style name="Theme.ClickLab" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#111315</item>
-        <item name="android:statusBarColor">#111315</item>
-        <item name="android:navigationBarColor">#111315</item>
+        <item name="android:windowBackground">#140B24</item>
+        <item name="android:statusBarColor">#140B24</item>
+        <item name="android:navigationBarColor">#140B24</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

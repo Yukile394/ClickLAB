@@ -188,7 +188,8 @@ class GameSession(
      */
     private fun syncGrab() {
         if (shown && !editing && observe) {
-            cmd.send("GRAB 1")
+            // İlk gönderim "GRAB 2": parmak yokken yakalamayı hemen başlat. Sonrakiler nabız ("GRAB 1").
+            cmd.send(if (hbOn) "GRAB 1" else "GRAB 2")
             if (!hbOn) {
                 hbOn = true
                 handler.postDelayed(hbRun, 1000)
@@ -403,9 +404,9 @@ class GameSession(
             val a = if (edit) 255 else (store.opacity() * 255 / 100)
             val refPoint = ref && !isRing
             if (!refPoint) {
-                fill.color = Color.argb(if (firing) 140 else if (edit) 70 else (a * 0.14f).toInt(), 79, 157, 247)
+                fill.color = Color.argb(if (firing) 140 else if (edit) 70 else (a * 0.14f).toInt(), 255, 111, 168)
                 c.drawCircle(cx, cy, rPx, fill)
-                line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 111, 177, 255)
+                line.color = if (isSel) Pal.ACCENT_HI else Color.argb(a, 255, 156, 198)
                 line.strokeWidth = dp(if (isSel) 4 else 3).toFloat()
                 line.pathEffect = null
                 c.drawCircle(cx, cy, rPx, line)
@@ -473,7 +474,7 @@ class GameSession(
                 val fm = txt.fontMetrics
                 c.drawText(title, cx, cy - (fm.ascent + fm.descent) / 2f, txt)
                 txt.textSize = dp(9).toFloat()
-                txt.color = Color.argb(a, 190, 215, 255)
+                txt.color = Color.argb(a, 255, 225, 240)
                 c.drawText("Tetik", cx, cy + rPx * 0.5f + dp(9), txt)
                 txt.textSize = dp(11).toFloat()
                 txt.color = Color.argb(a, 255, 255, 255)
@@ -492,7 +493,7 @@ class GameSession(
             if (below.isNotEmpty() && !refPoint) {
                 txt.textSize = dp(12).toFloat()
                 txt.letterSpacing = 0f
-                txt.color = Color.argb(if (edit) 230 else (a * 0.85f).toInt(), 235, 240, 255)
+                txt.color = Color.argb(if (edit) 230 else (a * 0.85f).toInt(), 255, 244, 250)
                 c.drawText(below, cx, cy + rPx + dp(20), txt)
             }
             if (edit && !refPoint) {
