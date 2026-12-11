@@ -896,6 +896,9 @@ class GameSession(
 
     private fun enterEdit() {
         editing = true
+        cmd.send("STOPALL")
+        toggled.clear()
+        for (e in els) { e.firing = false; e.invalidate() }
         cmd.send("GRAB 0")
         backup = km.toJson()
         selectedKey = ""

@@ -300,48 +300,79 @@ class SegBar(ctx: Context, private val done: List<Boolean>, private val cur: Int
     }
 }
 
-/** Kurulum adımlarının piksel resimleri (izin, bildirim, pil, bağlantı, oyun). */
+/** Kurulum adımlarının sade çizgi simgeleri (üstte göster, bildirim, pil, etkinleştir, oyun). */
 class StepArt(ctx: Context, private val kind: Int, private val state: Int) : View(ctx) {
-    private val p = Paint()
-
-    private val art = arrayOf(
-        arrayOf(
-            "..########", "..#......#", "..#......#", "######...#", "#....#...#",
-            "#....#####", "#....#....", "######...."
-        ),
-        arrayOf(
-            "....##....", "...####...", "..######..", "..######..", ".########.",
-            ".########.", "##########", "..........", "....##...."
-        ),
-        arrayOf(
-            "..........", ".########.", "##......##", "#.####..##", "#.####..##",
-            "#.####..##", "##......##", ".########."
-        ),
-        arrayOf(
-            "..#....#..", "..#....#..", ".########.", ".########.", ".########.",
-            "..######..", "...####...", "....##....", "....##...."
-        ),
-        arrayOf(
-            "##########", "#........#", "#...##...#", "#...##...#", "#.######.#",
-            "#.######.#", "#...##...#", "#...##...#", "#........#", "##########"
-        )
-    )
+    private val chip = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val solid = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
 
     override fun onDraw(c: Canvas) {
-        val g = art[kind.coerceIn(0, art.lastIndex)]
-        val cols = 10
-        val cell = min(width / cols.toFloat(), height / g.size.toFloat())
-        val ox = (width - cell * cols) / 2f
-        val oy = (height - cell * g.size) / 2f
-        val shadow = cell * 0.18f
-        for (pass in 0..1) {
-            p.color = if (pass == 0) Pal.SHADOW else if (state == 2) Pal.GREEN else Pal.ACCENT
-            val off = if (pass == 0) shadow else 0f
-            for (r in g.indices) for (col in g[r].indices) {
-                if (g[r][col] != '#') continue
-                val x = ox + col * cell + off
-                val y = oy + r * cell + off
-                c.drawRect(x, y, x + cell, y + cell, p)
+        val s = min(width, height).toFloat()
+        val ox = (width - s) / 2f
+        val oy = (height - s) / 2f
+        fun X(v: Float) = ox + v * s
+        fun Y(v: Float) = oy + v * s
+
+        chip.style = Paint.Style.FILL
+        chip.color = Pal.CARD
+        c.drawRoundRect(ox, oy, ox + s, oy + s, s * 0.2f, s * 0.2f, chip)
+        chip.style = Paint.Style.STROKE
+        chip.strokeWidth = s * 0.02f
+        chip.color = Pal.LINE
+        c.drawRoundRect(ox, oy, ox + s, oy + s, s * 0.2f, s * 0.2f, chip)
+
+        val col = if (state == 2) Pal.GREEN else Pal.ACCENT_HI
+        ink.color = col
+        ink.strokeWidth = s * 0.055f
+        solid.color = col
+
+        when (kind) {
+            0 -> { // üst üste iki pencere
+                c.drawRoundRect(X(0.20f), Y(0.20f), X(0.68f), Y(0.60f), s * 0.05f, s * 0.05f, ink)
+                chip.style = Paint.Style.FILL
+                chip.color = Pal.CARD
+                c.drawRoundRect(X(0.32f), Y(0.38f), X(0.80f), Y(0.80f), s * 0.05f, s * 0.05f, chip)
+                c.drawRoundRect(X(0.32f), Y(0.38f), X(0.80f), Y(0.80f), s * 0.05f, s * 0.05f, ink)
+            }
+            1 -> { // zil
+                path.reset()
+                path.moveTo(X(0.24f), Y(0.68f))
+                path.lineTo(X(0.31f), Y(0.60f))
+                path.lineTo(X(0.31f), Y(0.46f))
+                path.cubicTo(X(0.31f), Y(0.33f), X(0.40f), Y(0.25f), X(0.50f), Y(0.25f))
+                path.cubicTo(X(0.60f), Y(0.25f), X(0.69f), Y(0.33f), X(0.69f), Y(0.46f))
+                path.lineTo(X(0.69f), Y(0.60f))
+                path.lineTo(X(0.76f), Y(0.68f))
+                path.close()
+                c.drawPath(path, ink)
+                c.drawArc(X(0.42f), Y(0.70f), X(0.58f), Y(0.86f), 0f, 180f, false, ink)
+                c.drawLine(X(0.50f), Y(0.17f), X(0.50f), Y(0.25f), ink)
+            }
+            2 -> { // pil
+                c.drawRoundRect(X(0.16f), Y(0.34f), X(0.78f), Y(0.66f), s * 0.05f, s * 0.05f, ink)
+                c.drawLine(X(0.84f), Y(0.44f), X(0.84f), Y(0.56f), ink)
+                path.reset()
+                path.moveTo(X(0.50f), Y(0.40f))
+                path.lineTo(X(0.40f), Y(0.52f))
+                path.lineTo(X(0.52f), Y(0.52f))
+                path.lineTo(X(0.43f), Y(0.62f))
+                c.drawPath(path, ink)
+            }
+            3 -> { // güç / etkinleştir
+                c.drawArc(X(0.26f), Y(0.28f), X(0.74f), Y(0.76f), -55f, 290f, false, ink)
+                c.drawLine(X(0.50f), Y(0.20f), X(0.50f), Y(0.48f), ink)
+            }
+            else -> { // oyun kolu
+                c.drawRoundRect(X(0.14f), Y(0.32f), X(0.86f), Y(0.70f), s * 0.16f, s * 0.16f, ink)
+                c.drawLine(X(0.28f), Y(0.51f), X(0.42f), Y(0.51f), ink)
+                c.drawLine(X(0.35f), Y(0.44f), X(0.35f), Y(0.58f), ink)
+                c.drawCircle(X(0.62f), Y(0.47f), s * 0.03f, solid)
+                c.drawCircle(X(0.72f), Y(0.55f), s * 0.03f, solid)
             }
         }
     }

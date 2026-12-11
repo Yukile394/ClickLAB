@@ -190,14 +190,12 @@ class MainActivity : Activity() {
 
     private fun screen(content: View, heavy: Boolean = true): View {
         val f = FrameLayout(this)
-        val top = if (heavy) Color.argb(150, 20, 11, 36) else Color.argb(30, 20, 11, 36)
-        val bottom = if (heavy) Color.argb(238, 20, 11, 36) else Color.argb(150, 20, 11, 36)
+        val top = if (heavy) Color.argb(185, 20, 11, 36) else Color.argb(120, 20, 11, 36)
+        val bottom = if (heavy) Color.argb(245, 20, 11, 36) else Color.argb(205, 20, 11, 36)
         f.addView(SkyView(this, top, bottom), FrameLayout.LayoutParams(match, match))
         content.setPadding(dp(40), dp(14), dp(40), dp(14))
         f.addView(content, FrameLayout.LayoutParams(match, match))
-        val sp = SparkleView(this)
-        f.addView(sp, FrameLayout.LayoutParams(match, match))
-        sparkle = sp
+        sparkle = null
         return f
     }
 
@@ -412,17 +410,17 @@ class MainActivity : Activity() {
         card.addView(mid, lp(match, 0, 1f, 0, 14, 0, 0))
 
         val foot = hbox()
-        val prev = CButton(this, "‹", false, 18f)
+        val prev = CButton(this, "Geri", false, 14f)
         prev.setOnClickListener { setupPick = (cur - 1).coerceAtLeast(0); render() }
-        val next = CButton(this, "›", false, 18f)
+        val next = CButton(this, "İleri", false, 14f)
         next.setOnClickListener { setupPick = (cur + 1).coerceAtMost(steps.lastIndex); render() }
         if (cur == 0) prev.alpha = 0.35f
         if (cur == steps.lastIndex) next.alpha = 0.35f
-        foot.addView(prev, lp(dp(52), dp(50), 0f, 0, 0, 8, 0))
-        foot.addView(next, lp(dp(52), dp(50), 0f, 0, 0, 0, 0))
+        foot.addView(prev, lp(wrap, dp(50), 0f, 0, 0, 8, 0))
+        foot.addView(next, lp(wrap, dp(50), 0f, 0, 0, 0, 0))
         foot.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
         if (s.done) {
-            foot.addView(tv("✓ Tamam", 16f, Pal.GREEN, true), lp(wrap, wrap, 0f, 0, 0, 14, 0))
+            foot.addView(tv("Tamam", 16f, Pal.GREEN, true), lp(wrap, wrap, 0f, 0, 0, 14, 0))
             if (cur < steps.lastIndex) {
                 val nextBtn = CButton(this, "Sonraki", true, 15f)
                 nextBtn.setOnClickListener { setupPick = cur + 1; render() }
@@ -450,7 +448,6 @@ class MainActivity : Activity() {
         status.setPadding(dp(12), dp(6), dp(14), dp(8))
         status.background = chamfer(Color.argb(210, 31, 19, 54), if (active) Pal.GREEN_BG else Pal.LINE, 8, 2f)
         val dot = tv("●", 12f, if (active) Pal.GREEN else Pal.DIM, false)
-        if (active) pulseDot(dot)
         status.addView(dot, lp(wrap, wrap, 0f, 0, 0, 8, 0))
         status.addView(tv(if (active) "ClickLab açık" else "ClickLab kapalı", 14f, if (active) Pal.TEXT else Pal.GRAY, true))
         status.setOnClickListener { if (!active) go(1) }
@@ -490,7 +487,6 @@ class MainActivity : Activity() {
             tile.setOnClickListener { store.setSelected(g); render() }
             tile.setOnLongClickListener { confirmRemove(g); true }
             strip.addView(tile, lp(size, size, 0f, 0, 6, 16, 0))
-            if (selected) tile.post { tile.bob(dpf(4f)) }
         }
         val hs = HorizontalScrollView(this)
         hs.isHorizontalScrollBarEnabled = false
@@ -517,7 +513,7 @@ class MainActivity : Activity() {
         }
         dock.addView(names, LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(6); rightMargin = dp(14) })
         if (sel != null) {
-            val play = CButton(this, "▶ Oyna", true, 18f)
+            val play = CButton(this, "Oyna", true, 18f)
             play.setOnClickListener { play(sel) }
             dock.addView(play, lp(dp(150), dp(56)))
         }
@@ -841,12 +837,12 @@ class MainActivity : Activity() {
         r.addView(sectionTitle("İzinler"))
         fun perm(title: String, sub: String, granted: Boolean, act: () -> Unit): View {
             val b = if (granted) null else CButton(this, "İzin ver", false, 13f).apply { setOnClickListener { act() } }
-            return settingRow(title, sub, b, if (granted) "✓ İzin verildi" else null, true)
+            return settingRow(title, sub, b, if (granted) "İzin verildi" else null, true)
         }
         r.addView(perm("Diğer uygulamaların üzerinde göster", "Halkaları ve düğmeyi oyunda gösterir.", hasOverlay()) { requestOverlay() })
         r.addView(perm("Bildirimler", "ClickLab'ın çalıştığını gösterir. Eşleme için de gerekir.", hasNotif()) { requestNotif() })
         val bat = if (batteryOk()) null else CButton(this, "İzin ver", false, 13f).apply { setOnClickListener { requestBattery() } }
-        r.addView(settingRow("Pil", "Uzun oyunların yarıda kesilmesini önler.", bat, if (batteryOk()) "✓ Kısıtlama yok" else null, true))
+        r.addView(settingRow("Pil", "Uzun oyunların yarıda kesilmesini önler.", bat, if (batteryOk()) "Kısıtlama yok" else null, true))
         r.addView(sectionTitle("Hakkında"), lp(match, wrap, 0f, 0, 12, 0, 0))
         val about = hbox()
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }

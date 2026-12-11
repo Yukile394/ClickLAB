@@ -404,6 +404,7 @@ public final class InputServer {
             if (wantGrab && grabNow) {
                 grabNow = false;
                 wantGrab = false;
+                try { releaseAllContacts(); } catch (Throwable ignored) { }
                 forward = tryGrab(in);
                 gForward = forward;
             }
@@ -533,6 +534,10 @@ public final class InputServer {
                 gIn = null;
                 gForward = false;
                 evObs = false;
+                // Yakalama bitti: bizim enjekte ettiğimiz parmakları bırak ve Android'in
+                // hayalet parmak sanabileceği tüm temasları kapat (yoksa ekran dokunuşa cevap vermez).
+                try { stopAll(); } catch (Throwable ignored) { }
+                try { releaseAllContacts(); } catch (Throwable ignored) { }
             }
         }
     }
@@ -789,7 +794,12 @@ public final class InputServer {
     // ---------- burst ----------
 
     private static void startBurst(String key, float x, float y, int cps) {
+        Burst old;
+        synchronized (BURSTS) { old = BURSTS.get(key); }
         stopBurst(key);
+        if (old != null) {
+            try { old.join(80); } catch (InterruptedException ignored) { }
+        }
         Burst b = new Burst(key, x, y, Math.min(Math.max(cps, 1), 99));
         b.setDaemon(true);
         synchronized (BURSTS) {
@@ -975,7 +985,7 @@ public final class InputServer {
         } else {
             failCount++;
             // Dokunmatik yakalıyken enjeksiyon çalışmıyorsa telefon kilitlenir: hemen bırak.
-            if (gForward && ++fwdFail >= 3) grab(false);
+            if (gForward && ++fwdFail >= 8) grab(false);
         }
     }
 
