@@ -47,7 +47,6 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
             if (d is AnimatedImageDrawable) d.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
             d.callback = this
             art = d
-            sampleEdges(ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.resources, R.raw.lunara_bg)))
         } catch (e: Throwable) {
             if (art == null) art = null
         }
@@ -83,32 +82,10 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
         super.onDetachedFromWindow()
     }
 
-    private var imgL = 0
-    private var imgT = 0
-    private var imgR = 0
-    private var imgB = 0
-
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        val d = art
-        if (d != null && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-            val iw = d.intrinsicWidth.toFloat()
-            val ih = d.intrinsicHeight.toFloat()
-            val sc = min(w / iw, h / ih)
-            val sw = (iw * sc).roundToInt()
-            val sh = (ih * sc).roundToInt()
-            imgL = (w - sw) / 2
-            imgT = (h - sh) / 2
-            imgR = imgL + sw
-            imgB = imgT + sh
-            d.setBounds(imgL, imgT, imgR, imgB)
-            val l = edgeL
-            val r = edgeR
-            if (l != null && r != null) {
-                barL.shader = LinearGradient(0f, imgT.toFloat(), 0f, imgB.toFloat(), l, null, Shader.TileMode.CLAMP)
-                barR.shader = LinearGradient(0f, imgT.toFloat(), 0f, imgB.toFloat(), r, null, Shader.TileMode.CLAMP)
-            }
-        }
+        // GIF kırpılmadan ve kenar boşluğu bırakmadan tüm ekrana yayılır.
+        art?.setBounds(0, 0, w, h)
         scrim.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), scrimTop, scrimBottom, Shader.TileMode.CLAMP)
         fallback.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
@@ -121,86 +98,79 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
         val w = width.toFloat()
         val h = height.toFloat()
         val d = art
-        if (d != null) {
-            if (imgL > 0) {
-                if (barL.shader != null) {
-                    c.drawRect(0f, 0f, imgL.toFloat(), h, barL)
-                    c.drawRect(imgR.toFloat(), 0f, w, h, barR)
-                } else {
-                    barSolid.color = topC
-                    c.drawRect(0f, 0f, imgL.toFloat(), h, barSolid)
-                    c.drawRect(imgR.toFloat(), 0f, w, h, barSolid)
-                }
-            }
-            if (imgT > 0) {
-                barSolid.color = topC
-                c.drawRect(0f, 0f, w, imgT.toFloat(), barSolid)
-                barSolid.color = botC
-                c.drawRect(0f, imgB.toFloat(), w, h, barSolid)
-            }
-            d.draw(c)
-        } else {
-            c.drawRect(0f, 0f, w, h, fallback)
-        }
+        if (d != null) d.draw(c) else c.drawRect(0f, 0f, w, h, fallback)
         c.drawRect(0f, 0f, w, h, scrim)
     }
 }
 
-/** Dokunulan yere küçük kare kıvılcımlar saçar. Dokunuşları yakalamaz. */
+/** Dokunulan yerde yumuşak bir halka ve birkaç yuvarlak ışık noktası. Dokunuşları yakalamaz. */
 class SparkleView(ctx: Context) : View(ctx) {
     private class P(
-        var x: Float, var y: Float, val vx: Float, val vy: Float,
+        val x: Float, val y: Float, val vx: Float, val vy: Float,
         val born: Long, val life: Long, val size: Float, val color: Int
     )
 
     private val ps = ArrayList<P>()
-    private val paint = Paint()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val unit = ctx.dpf(3f)
-    private val palette = intArrayOf(Pal.CREAM, Pal.ACCENT_HI, Color.WHITE, Pal.PEACH)
+    private val palette = intArrayOf(Pal.CREAM, Pal.ACCENT_HI, Color.WHITE)
+    private var rippleX = 0f
+    private var rippleY = 0f
+    private var rippleAt = 0L
 
     fun burst(x: Float, y: Float) {
+        if (width <= 0 || height <= 0) return
         val now = SystemClock.uptimeMillis()
-        val n = 9
+        rippleX = x; rippleY = y; rippleAt = now
+        val n = 6
         val phase = Random.nextFloat() * (2 * PI).toFloat()
         for (i in 0 until n) {
             val a = phase + i * (2 * PI.toFloat() / n)
-            val sp = unit * (6f + Random.nextFloat() * 8f) / 1000f * 16f
-            ps.add(
-                P(
-                    x, y, cos(a) * sp, sin(a) * sp - unit * 0.01f,
-                    now, 420L + Random.nextLong(180L),
-                    unit * (1f + Random.nextInt(2)), palette[Random.nextInt(palette.size)]
-                )
-            )
+            val sp = unit * (9f + Random.nextFloat() * 8f) / 1000f * 16f
+            ps.add(P(x, y, cos(a) * sp, sin(a) * sp, now, 380L + Random.nextLong(160L), unit * (0.5f + Random.nextFloat() * 0.6f), palette[Random.nextInt(palette.size)]))
         }
-        if (ps.size > 120) ps.subList(0, ps.size - 120).clear()
+        if (ps.size > 60) ps.subList(0, ps.size - 60).clear()
         postInvalidateOnAnimation()
+    }
+
+    override fun onDetachedFromWindow() {
+        ps.clear()
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(c: Canvas) {
         val now = SystemClock.uptimeMillis()
+        var busy = false
+        val rAge = now - rippleAt
+        if (rippleAt != 0L && rAge < 420L) {
+            val k = rAge / 420f
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = unit * 0.7f
+            paint.color = Pal.ACCENT_HI
+            paint.alpha = ((1f - k) * 160f).toInt().coerceIn(0, 255)
+            c.drawCircle(rippleX, rippleY, unit * (3f + 12f * k), paint)
+            busy = true
+        }
+        paint.style = Paint.Style.FILL
         val it = ps.iterator()
         while (it.hasNext()) {
             val p = it.next()
             val age = now - p.born
             if (age >= p.life) { it.remove(); continue }
             val k = age / p.life.toFloat()
-            val px = p.x + p.vx * age / 16f
-            val py = p.y + p.vy * age / 16f + unit * 0.04f * (age / 16f) * (age / 16f) / 16f
-            val sx = (px / unit).roundToInt() * unit
-            val sy = (py / unit).roundToInt() * unit
             paint.color = p.color
-            paint.alpha = ((1f - k) * 255f).toInt().coerceIn(0, 255)
-            c.drawRect(sx, sy, sx + p.size, sy + p.size, paint)
+            paint.alpha = ((1f - k) * 230f).toInt().coerceIn(0, 255)
+            c.drawCircle(p.x + p.vx * age / 16f, p.y + p.vy * age / 16f, p.size * (1f - 0.5f * k), paint)
+            busy = true
         }
-        if (ps.isNotEmpty()) postInvalidateOnAnimation()
+        if (busy) postInvalidateOnAnimation()
     }
 }
 
-/** Adım işareti: kare kutu. state 0 bekliyor, 1 sırada, 2 tamam (piksel tik). */
+/** Adım işareti: yuvarlak rozet. state 0 bekliyor, 1 sırada, 2 tamam (tik). */
 class PixelBadge(ctx: Context, var number: Int, var state: Int) : View(ctx) {
-    private val fill = Paint()
-    private val line = Paint().apply { style = Paint.Style.STROKE }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = pixelFont()
@@ -210,29 +180,24 @@ class PixelBadge(ctx: Context, var number: Int, var state: Int) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val u = max(2f, w / 12f)
         val sw = max(2f, w / 14f)
+        val rad = min(w, h) / 2f - sw / 2f
         line.strokeWidth = sw
-        pixelPath(path, sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f, u)
         when (state) {
             2 -> { fill.color = Pal.GREEN; line.color = Pal.GREEN }
             1 -> { fill.color = Pal.ACCENT; line.color = Pal.ACCENT_HI }
             else -> { fill.color = Pal.PANEL; line.color = Pal.LINE }
         }
-        c.drawPath(path, fill)
-        c.drawPath(path, line)
+        c.drawCircle(w / 2f, h / 2f, rad, fill)
+        c.drawCircle(w / 2f, h / 2f, rad, line)
         if (state == 2) {
-            val g = w / 9f
-            fill.color = Pal.INK
-            val cells = arrayOf(
-                intArrayOf(1, 4), intArrayOf(2, 5), intArrayOf(3, 6),
-                intArrayOf(4, 5), intArrayOf(5, 4), intArrayOf(6, 3), intArrayOf(7, 2)
-            )
-            for (cell in cells) {
-                val x = cell[0] * g
-                val y = cell[1] * g - g * 0.5f
-                c.drawRect(x, y, x + g * 1.5f, y + g, fill)
-            }
+            line.color = Pal.INK
+            line.strokeWidth = max(2f, w / 11f)
+            path.reset()
+            path.moveTo(w * 0.28f, h * 0.52f)
+            path.lineTo(w * 0.44f, h * 0.67f)
+            path.lineTo(w * 0.73f, h * 0.35f)
+            c.drawPath(path, line)
         } else {
             txt.color = if (state == 1) Pal.INK else Pal.GRAY
             txt.textSize = h * 0.5f
@@ -241,9 +206,10 @@ class PixelBadge(ctx: Context, var number: Int, var state: Int) : View(ctx) {
     }
 }
 
-/** "Oyun ekle" karosu: noktalı piksel çerçeve ve kalın artı işareti. */
+/** "Oyun ekle" karosu: kesik çizgili yuvarlak çerçeve ve artı işareti. */
 class AddTile(ctx: Context) : View(ctx) {
-    private val p = Paint()
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = android.graphics.RectF()
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = pixelFont()
@@ -253,34 +219,29 @@ class AddTile(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val u = max(2f, w / 40f)
-        p.color = Pal.PANEL
-        pixelPath(tmp, 0f, 0f, w, h, u * 2f)
-        c.drawPath(tmp, p)
+        val sw = max(2f, w / 60f)
+        val rad = min(w, h) * 0.12f
+        rect.set(sw, sw, w - sw, h - sw)
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(205, 31, 19, 54)
+        c.drawRoundRect(rect, rad, rad, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = sw
         p.color = Pal.LINE
-        var x = u * 3f
-        while (x < w - u * 4f) {
-            c.drawRect(x, u, x + u * 2f, u * 2f, p)
-            c.drawRect(x, h - u * 2f, x + u * 2f, h - u, p)
-            x += u * 4f
-        }
-        var y = u * 3f
-        while (y < h - u * 4f) {
-            c.drawRect(u, y, u * 2f, y + u * 2f, p)
-            c.drawRect(w - u * 2f, y, w - u, y + u * 2f, p)
-            y += u * 4f
-        }
+        p.pathEffect = android.graphics.DashPathEffect(floatArrayOf(sw * 4f, sw * 3f), 0f)
+        c.drawRoundRect(rect, rad, rad, p)
+        p.pathEffect = null
         p.color = Pal.ACCENT
-        val a = u * 2.5f
+        p.strokeWidth = max(3f, w / 24f)
+        p.strokeCap = Paint.Cap.ROUND
         val cx = w / 2f
         val cy = h * 0.42f
-        c.drawRect(cx - a * 4f, cy - a / 2f, cx + a * 4f, cy + a / 2f, p)
-        c.drawRect(cx - a / 2f, cy - a * 4f, cx + a / 2f, cy + a * 4f, p)
+        val a = w * 0.12f
+        c.drawLine(cx - a, cy, cx + a, cy, p)
+        c.drawLine(cx, cy - a, cx, cy + a, p)
         txt.textSize = h * 0.115f
         c.drawText("Oyun ekle", cx, h * 0.84f, txt)
     }
-
-    private val tmp = Path()
 }
 
 /** Görünümü yavaşça aşağı yukarı sallar (görünüm ekrandan kalkınca durur). */
@@ -315,11 +276,14 @@ class PixelProgress(ctx: Context, private val total: Int, private val done: Int)
         super.onDetachedFromWindow()
     }
 
+    private val rect = android.graphics.RectF()
+
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val gap = max(2f, h / 5f)
+        val gap = max(3f, h / 2f)
         val bw = (w - gap * (total - 1)) / total
+        p.isAntiAlias = true
         for (i in 0 until total) {
             val l = i * (bw + gap)
             p.color = when {
@@ -327,11 +291,8 @@ class PixelProgress(ctx: Context, private val total: Int, private val done: Int)
                 i == done -> if (blink) Pal.ACCENT else Pal.ACCENT_LO
                 else -> Pal.CARD_HI
             }
-            c.drawRect(l, 0f, l + bw, h, p)
-            p.color = Pal.SHADOW
-            p.alpha = 70
-            c.drawRect(l, h - gap / 1.5f, l + bw, h, p)
-            p.alpha = 255
+            rect.set(l, 0f, l + bw, h)
+            c.drawRoundRect(rect, h / 2f, h / 2f, p)
         }
     }
 }

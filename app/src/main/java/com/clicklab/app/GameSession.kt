@@ -190,9 +190,14 @@ class GameSession(
     private fun syncGrab() {
         if (shown && !editing && observe) {
             // İlk gönderim "GRAB 2": parmak yokken yakalamayı hemen başlat. Sonrakiler nabız ("GRAB 1").
-            cmd.send(if (hbOn) "GRAB 1" else "GRAB 2")
-            if (!hbOn) {
+            if (hbOn) {
+                cmd.send("GRAB 1")
+            } else {
                 hbOn = true
+                // Düğmeye basan parmak tamamen kalksın diye kısa bir bekleme; sonra yakalama hemen başlar.
+                handler.postDelayed({
+                    if (shown && !editing && observe) cmd.send("GRAB 2")
+                }, 350)
                 handler.postDelayed(hbRun, 1000)
             }
         } else {
@@ -856,6 +861,9 @@ class GameSession(
     // ---------- düzenleme modu ----------
 
     private fun enterEdit() {
+        cmd.send("STOPALL")
+        toggled.clear()
+        for (e in els) { e.firing = false }
         editing = true
         cmd.send("GRAB 0")
         backup = km.toJson()

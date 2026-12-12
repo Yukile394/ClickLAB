@@ -53,8 +53,8 @@ fun String.tr(): String = this
 fun condensedBold(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 fun condensed(): Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
 
-/** Başlık ve düğmelerde kullanılan, piksel hissi veren sabit genişlikli yazı tipi. */
-fun pixelFont(): Typeface = Typeface.create("monospace", Typeface.BOLD)
+/** Başlık ve düğmelerde kullanılan yazı tipi (temiz, orta kalınlıkta). */
+fun pixelFont(): Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
 /** Köşeleri iki basamaklı merdiven gibi kesilmiş dikdörtgen yolu. u = basamak boyu (px). */
 fun pixelPath(p: Path, l: Float, t: Float, r: Float, b: Float, u: Float) {
@@ -81,36 +81,36 @@ class Chamfer(
     private val shadowColor: Int = 0,
     private val shadowPx: Float = 0f
 ) : Drawable() {
-    private val fill = Paint()
-    private val line = Paint().apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.MITER }
-    private val path = Path()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val rect = android.graphics.RectF()
 
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
         val half = strokeW / 2f
-        val u = if (cut <= 0f) 0f else Math.round(cut / 4f).toFloat().coerceAtLeast(2f)
         val l = b.left + half
         val r = b.right - half
-        var t = b.top + half
+        val t = b.top + half
         var bt = b.bottom - half
+        val rad = if (cut <= 0f) 0f else min(cut * 0.75f, min(r - l, bt - t) / 2f)
         if (shadowPx > 0f && Color.alpha(shadowColor) > 0) {
-            pixelPath(path, l, t + shadowPx, r, bt, u)
+            rect.set(l, t + shadowPx, r, bt)
             fill.color = shadowColor
-            canvas.drawPath(path, fill)
+            canvas.drawRoundRect(rect, rad, rad, fill)
             bt -= shadowPx
         }
-        pixelPath(path, l, t, r, bt, u)
+        rect.set(l, t, r, bt)
         fill.color = if (top == bottom) top else Color.rgb(
             (Color.red(top) + Color.red(bottom)) / 2,
             (Color.green(top) + Color.green(bottom)) / 2,
             (Color.blue(top) + Color.blue(bottom)) / 2
         )
-        canvas.drawPath(path, fill)
+        canvas.drawRoundRect(rect, rad, rad, fill)
         if (strokeW > 0f && Color.alpha(strokeColor) > 0) {
             line.color = strokeColor
             line.strokeWidth = strokeW
-            canvas.drawPath(path, line)
+            canvas.drawRoundRect(rect, rad, rad, line)
         }
     }
 
@@ -136,7 +136,7 @@ class CButton(ctx: Context, label: String, primary: Boolean, textSp: Float = 15f
         gravity = Gravity.CENTER
         setTextColor(if (primary) Pal.INK else Pal.TEXT)
         typeface = pixelFont()
-        letterSpacing = 0.02f
+        letterSpacing = 0f
         setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
         setPadding(ctx.dp(18), ctx.dp(10), ctx.dp(18), ctx.dp(13))
         background = if (primary)

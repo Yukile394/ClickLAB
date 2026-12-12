@@ -217,6 +217,20 @@ class MainActivity : Activity() {
     private fun panel(fillAlpha: Int = 205, stroke: Int = Pal.LINE, cut: Int = 14): android.graphics.drawable.Drawable =
         chamfer(Color.argb(fillAlpha, 31, 19, 54), stroke, cut, 2f)
 
+    /** Oyun simgesi: yumuşak köşeli, çerçevesiz. */
+    private fun gameIcon(pkg: String): ImageView {
+        val img = ImageView(this)
+        try { img.setImageDrawable(packageManager.getApplicationIcon(pkg)) } catch (e: PackageManager.NameNotFoundException) { }
+        img.scaleType = ImageView.ScaleType.FIT_CENTER
+        img.clipToOutline = true
+        img.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.22f)
+            }
+        }
+        return img
+    }
+
     private fun pixelIconButton(kind: Int, onClick: () -> Unit): View {
         val g = GlyphView(this, kind, Pal.TEXT)
         g.setPadding(dp(9), dp(9), dp(9), dp(9))
@@ -522,13 +536,7 @@ class MainActivity : Activity() {
 
         if (sel != null) {
             val cardRow = hbox()
-            val tile = FrameLayout(this)
-            tile.background = chamfer(Pal.CARD_HI, Pal.ACCENT, 10, 3f)
-            val img = ImageView(this)
-            try { img.setImageDrawable(packageManager.getApplicationIcon(sel)) } catch (e: PackageManager.NameNotFoundException) { }
-            img.scaleType = ImageView.ScaleType.FIT_CENTER
-            tile.setPadding(dp(8), dp(8), dp(8), dp(8))
-            tile.addView(img, FrameLayout.LayoutParams(match, match))
+            val tile = gameIcon(sel)
             tile.post { tile.bob(dpf(3f)) }
             cardRow.addView(tile, lp(dp(78), dp(78), 0f, 0, 0, 12, 0))
             val names = vbox()
@@ -546,13 +554,8 @@ class MainActivity : Activity() {
             strip.gravity = Gravity.CENTER_VERTICAL
             for (g in games) {
                 val selected = g == sel
-                val small = FrameLayout(this)
-                small.background = if (selected) chamfer(Pal.CARD_HI, Pal.ACCENT, 8, 2.5f) else chamfer(Pal.CARD, Pal.LINE, 8, 2f)
-                val im = ImageView(this)
-                try { im.setImageDrawable(packageManager.getApplicationIcon(g)) } catch (e: PackageManager.NameNotFoundException) { }
-                im.scaleType = ImageView.ScaleType.FIT_CENTER
-                small.setPadding(dp(6), dp(6), dp(6), dp(6))
-                small.addView(im, FrameLayout.LayoutParams(match, match))
+                val small = gameIcon(g)
+                small.alpha = if (selected) 1f else 0.5f
                 small.setOnClickListener { store.setSelected(g); render() }
                 small.setOnLongClickListener { confirmRemove(g); true }
                 strip.addView(small, lp(dp(46), dp(46), 0f, 0, 0, 8, 0))
