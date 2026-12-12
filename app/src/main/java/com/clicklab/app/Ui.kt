@@ -29,9 +29,9 @@ object Pal {
     val CARD = Color.parseColor("#2A1A47")
     val CARD_HI = Color.parseColor("#3A2461")
     val LINE = Color.parseColor("#6B4A9E")
-    val ACCENT = Color.parseColor("#E07AA6")
-    val ACCENT_HI = Color.parseColor("#EDA6C4")
-    val ACCENT_LO = Color.parseColor("#A04A78")
+    val ACCENT = Color.parseColor("#FF6FA8")
+    val ACCENT_HI = Color.parseColor("#FF9CC6")
+    val ACCENT_LO = Color.parseColor("#C23F7D")
     val ACCENT_DIM = Color.parseColor("#4A1F44")
     val GRAY = Color.parseColor("#BBA9DB")
     val DIM = Color.parseColor("#7D6AA0")
@@ -39,7 +39,7 @@ object Pal {
     val GREEN_BG = Color.parseColor("#1F4A3A")
     val RED = Color.parseColor("#FF6B7A")
     val TEXT = Color.parseColor("#F6EEFF")
-    val CREAM = Color.parseColor("#F1E6CC")
+    val CREAM = Color.parseColor("#FFE9A8")
     val PEACH = Color.parseColor("#FF9A5C")
     val INK = Color.parseColor("#2A1236")
     val SHADOW = Color.parseColor("#0D0617")
@@ -501,5 +501,97 @@ class LogoView(ctx: Context) : View(ctx) {
         ring.strokeWidth = w * 0.09f
         c.drawCircle(w / 2f, h / 2f, w * 0.26f, ring)
         c.drawCircle(w / 2f, h / 2f, w * 0.08f, dot)
+    }
+}
+
+/** Kurulum ekranındaki "halkayı basılı tut" anlatım çizimi. */
+class DiagramView(ctx: Context) : View(ctx) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cut = h * 0.07f
+        path.reset()
+        path.addRoundRect(0f, 0f, w, h, cut, cut, Path.Direction.CW)
+        p.style = Paint.Style.FILL
+        p.color = Pal.PANEL
+        c.drawPath(path, p)
+        p.style = Paint.Style.STROKE
+        p.color = Pal.LINE
+        p.strokeWidth = context.dpf(1.5f)
+        c.drawPath(path, p)
+
+        // zemin blokları
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = context.dpf(1f)
+        p.color = Pal.CARD_HI
+        val bs = h * 0.11f
+        var gx = w * 0.04f
+        while (gx < w * 0.96f) {
+            c.drawRect(gx, h - bs * 1.2f, gx + bs, h - bs * 0.2f, p)
+            gx += bs
+        }
+
+        // sol halka (yürü)
+        val r1 = h * 0.2f
+        val c1x = w * 0.2f
+        val c1y = h * 0.62f
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = context.dpf(2f)
+        p.color = Pal.DIM
+        c.drawCircle(c1x, c1y, r1, p)
+        p.style = Paint.Style.FILL
+        p.color = Color.parseColor("#D8D6E4")
+        c.drawCircle(c1x + r1 * 0.2f, c1y - r1 * 0.2f, r1 * 0.34f, p)
+
+        // sağ halka (basılı tut)
+        val r2 = h * 0.18f
+        val c2x = w * 0.78f
+        val c2y = h * 0.62f
+        p.style = Paint.Style.FILL
+        p.color = Pal.ACCENT_DIM
+        c.drawCircle(c2x, c2y, r2, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = context.dpf(3f)
+        p.color = Pal.ACCENT
+        c.drawCircle(c2x, c2y, r2, p)
+
+        // üst kutu + kesik çizgi
+        val bx = w * 0.55f
+        val by = h * 0.1f
+        val bw = h * 0.26f
+        p.style = Paint.Style.FILL
+        p.color = Pal.CARD_HI
+        c.drawRoundRect(bx, by, bx + bw, by + bw, 8f, 8f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = context.dpf(1.5f)
+        p.color = Pal.LINE
+        c.drawRoundRect(bx, by, bx + bw, by + bw, 8f, 8f, p)
+        p.color = Color.WHITE
+        c.drawCircle(bx + bw / 2f, by + bw / 2f, bw * 0.25f, p)
+        p.style = Paint.Style.FILL
+        p.color = Pal.ACCENT
+        c.drawCircle(bx + bw / 2f, by + bw / 2f, bw * 0.08f, p)
+        p.style = Paint.Style.STROKE
+        p.color = Pal.DIM
+        p.pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+        c.drawLine(bx + bw * 0.7f, by + bw, c2x - r2 * 0.4f, c2y - r2, p)
+        p.pathEffect = null
+
+        // yazılar
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = condensedBold()
+            textAlign = Paint.Align.CENTER
+            letterSpacing = 0f
+            textSize = h * 0.08f
+        }
+        tp.color = Color.parseColor("#C9C7D8")
+        c.drawText("Yürü", c1x, c1y + r1 + h * 0.11f, tp)
+        c.drawText("Basılı tut", c2x, c2y + r2 + h * 0.11f, tp)
+        tp.color = Pal.ACCENT
+        tp.textAlign = Paint.Align.RIGHT
+        c.drawText("ClickLab dokunur", bx - h * 0.04f, by + bw * 0.62f, tp)
     }
 }

@@ -1,29 +1,32 @@
 package com.clicklab.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import java.security.MessageDigest
 
 /**
- * Yetkili giriş. Kullanıcı adı ve şifre kodda açık yazmaz; "kullanıcı:şifre" birleşiminin
- * SHA-256 özeti tutulur. Bu mutlak bir gizlilik sağlamaz, sadece düz metni saklamamak içindir.
+ * Yetkili giriş. Kullanıcı adı ve şifre açık metin olarak koda yazılmaz: "kullanıcı:şifre" birleşiminin
+ * SHA-256 özeti tutulur. Özetten orijinal bilgiyi geri çıkarmak pratikte mümkün değildir; ancak bu mutlak
+ * bir gizlilik garantisi değildir (deneme-yanılma veya çalışan uygulamayı izleme ile bulunabilir).
+ *
+ * Giriş durumu uygulama kapanınca da korunur (SharedPreferences, kodun özetinden türetilmiş bir anahtar).
  */
 object Auth {
     // SHA-256("Yukilemiyiz:kakala1122")
     private const val CRED_HASH = "c1d3fe1e73719e8909a754f98ce80a26556cf17db0cc2fd39edd1508c4e639c1"
-    private const val KEY = "auth_ok"
 
-    private var prefs: android.content.SharedPreferences? = null
+    @Volatile private var prefs: SharedPreferences? = null
 
-    @Volatile private var ok = false
+    /** Giriş durumu okunabiliyor mu (bağlam verildi mi). */
+    val known: Boolean get() = prefs != null
 
-    /** Giriş yapılmış mı. Uygulama kapanıp açılsa da korunur. */
-    val unlocked: Boolean get() = ok
+    /** Yetkili giriş yapıldı mı. */
+    val unlocked: Boolean
+        get() = prefs?.getString("k", "") == sessionKey()
 
-    fun init(ctx: Context) {
+    fun attach(ctx: Context) {
         if (prefs != null) return
-        val p = ctx.applicationContext.getSharedPreferences("clicklab_auth", Context.MODE_PRIVATE)
-        prefs = p
-        ok = p.getBoolean(KEY, false)
+        prefs = ctx.applicationContext.getSharedPreferences("clicklab_auth", Context.MODE_PRIVATE)
     }
 
     private fun sha256(s: String): String {
@@ -33,28 +36,15 @@ object Auth {
         return sb.toString()
     }
 
-    /**
-     * Klavyenin otomatik büyük/küçük harf ve boşluk eklemesi yüzünden doğru bilgiyle girişin
-     * reddedilmemesi için kullanıcı adının birkaç yazımı denenir.
-     */
+    private fun sessionKey(): String = sha256("ok|$CRED_HASH")
+
     fun tryLogin(user: String, pass: String): Boolean {
-        val u = user.trim()
-        val p = pass.trim()
-        if (u.isEmpty() || p.isEmpty()) return false
-        val names = linkedSetOf(
-            u, u.lowercase(), u.replaceFirstChar { it.uppercase() },
-            u.lowercase().replaceFirstChar { it.uppercase() }
-        )
-        val good = names.any { sha256("$it:$p") == CRED_HASH }
-        if (good) {
-            ok = true
-            prefs?.edit()?.putBoolean(KEY, true)?.apply()
-        }
-        return good
+        val ok = sha256("${user.trim()}:$pass") == CRED_HASH
+        if (ok) prefs?.edit()?.putString("k", sessionKey())?.apply()
+        return ok
     }
 
     fun lock() {
-        ok = false
-        prefs?.edit()?.putBoolean(KEY, false)?.apply()
+        prefs?.edit()?.remove("k")?.apply()
     }
 }

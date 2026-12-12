@@ -33,6 +33,8 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -92,7 +94,6 @@ class MainActivity : Activity() {
     @Volatile private var active = false
     private var pickerGames = true
     private var pickerQuery = ""
-    private var setupPick = -1
 
     private val hubListener: () -> Unit = {
         active = Hub.active
@@ -104,7 +105,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        Auth.init(this)
         window.setDecorFitsSystemWindows(false)
         val lpw = window.attributes
         lpw.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -187,15 +187,19 @@ class MainActivity : Activity() {
     private fun spacer(): View = View(this)
 
     private var sparkle: SparkleView? = null
+    private var rootFrame: FrameLayout? = null
 
     private fun screen(content: View, heavy: Boolean = true): View {
         val f = FrameLayout(this)
-        val top = if (heavy) Color.argb(185, 20, 11, 36) else Color.argb(120, 20, 11, 36)
-        val bottom = if (heavy) Color.argb(245, 20, 11, 36) else Color.argb(205, 20, 11, 36)
+        val top = if (heavy) Color.argb(150, 20, 11, 36) else Color.argb(30, 20, 11, 36)
+        val bottom = if (heavy) Color.argb(238, 20, 11, 36) else Color.argb(150, 20, 11, 36)
         f.addView(SkyView(this, top, bottom), FrameLayout.LayoutParams(match, match))
         content.setPadding(dp(40), dp(14), dp(40), dp(14))
         f.addView(content, FrameLayout.LayoutParams(match, match))
-        sparkle = null
+        val sp = SparkleView(this)
+        f.addView(sp, FrameLayout.LayoutParams(match, match))
+        sparkle = sp
+        rootFrame = f
         return f
     }
 
@@ -219,6 +223,92 @@ class MainActivity : Activity() {
         g.background = Chamfer(Pal.PANEL, Pal.PANEL, Pal.LINE, dpf(8f), dpf(2f), true, true, Pal.SHADOW, dpf(3f))
         g.setOnClickListener { onClick() }
         return g
+    }
+
+    /** Ekranın üstünde açılan yetkili giriş penceresi. Başarılı girişte doğrudan kapanır ve ekran yenilenir. */
+    private fun showAuthDialog() {
+        val frame = rootFrame ?: return
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        val scrim = FrameLayout(this)
+        scrim.setBackgroundColor(Color.argb(170, 12, 6, 22))
+        scrim.isClickable = true
+
+        val card = vbox()
+        card.background = chamfer(Color.argb(250, 31, 19, 54), Pal.ACCENT, 14, 2.5f)
+        card.setPadding(dp(22), dp(16), dp(22), dp(18))
+        card.addView(tv("Yetkili giriş", 22f, Pal.CREAM, true).apply { typeface = pixelFont() })
+        card.addView(tv("99 CPS gibi yetkili özellikleri açar.", 13f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 12))
+
+        fun field(hint: String, password: Boolean): EditText {
+            val et = EditText(this)
+            et.hint = hint
+            et.setHintTextColor(Pal.DIM)
+            et.setTextColor(Pal.TEXT)
+            et.setSingleLine(true)
+            et.background = chamfer(Color.argb(235, 42, 26, 71), Pal.LINE, 8, 2f)
+            et.setPadding(dp(14), dp(10), dp(14), dp(10))
+            et.inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            return et
+        }
+        val user = field("Kullanıcı adı", false)
+        val pass = field("Şifre", true)
+        pass.imeOptions = EditorInfo.IME_ACTION_DONE
+        card.addView(user, lp(match, wrap, 0f, 0, 0, 0, 8))
+        card.addView(pass)
+
+        val err = tv("", 13f, Pal.RED, true)
+        err.visibility = View.GONE
+        card.addView(err, lp(match, wrap, 0f, 0, 8, 0, 0))
+
+        val cancel = CButton(this, "Vazgeç", false, 14f)
+        val ok = CButton(this, "Giriş yap", true, 14f)
+        val row = hbox()
+        row.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        row.addView(cancel, lp(wrap, wrap, 0f, 0, 0, 10, 0))
+        row.addView(ok)
+        card.addView(row, lp(match, wrap, 0f, 0, 14, 0, 0))
+
+        fun close() {
+            try { imm.hideSoftInputFromWindow(pass.windowToken, 0) } catch (e: Exception) { }
+            frame.removeView(scrim)
+        }
+        fun attempt() {
+            if (Auth.tryLogin(user.text.toString(), pass.text.toString())) {
+                close()
+                toast("Yetkili giriş açık.")
+                render()
+            } else {
+                err.text = "Kullanıcı adı ya da şifre yanlış."
+                err.visibility = View.VISIBLE
+                card.animate().translationX(dpf(10f)).setDuration(50).withEndAction {
+                    card.animate().translationX(-dpf(10f)).setDuration(80).withEndAction {
+                        card.animate().translationX(0f).setDuration(60).start()
+                    }.start()
+                }.start()
+            }
+        }
+        ok.setOnClickListener { attempt() }
+        cancel.setOnClickListener { close() }
+        pass.setOnEditorActionListener { _, _, _ -> attempt(); true }
+        scrim.setOnClickListener { close() }
+
+        scrim.addView(card, FrameLayout.LayoutParams(dp(380), wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(20) })
+        frame.addView(scrim, FrameLayout.LayoutParams(match, match))
+        card.alpha = 0f
+        card.translationY = -dpf(14f)
+        card.animate().alpha(1f).translationY(0f).setDuration(160).start()
+        user.requestFocus()
+        user.postDelayed({ try { imm.showSoftInput(user, 0) } catch (e: Exception) { } }, 180)
+    }
+
+    private fun confirmLogout() {
+        AlertDialog.Builder(this)
+            .setTitle("Yetkili giriş")
+            .setMessage("Yetkili girişten çıkılsın mı? 50 CPS ve üzeri tekrar kilitlenir.")
+            .setPositiveButton("Çıkış yap") { _, _ -> Auth.lock(); toast("Yetkili girişten çıkıldı."); render() }
+            .setNegativeButton("Vazgeç", null)
+            .show()
     }
 
 
@@ -349,250 +439,168 @@ class MainActivity : Activity() {
 
     // ---------- kurulum ekranı ----------
 
-    private fun setupSteps(): List<Step> = listOf(
-        Step("Üstte göster", "İzin verildi",
-            "Halkaların ve ClickLab düğmesinin oyunun üstünde çizilebilmesi için gerekli.", "İzin ver", hasOverlay()) { requestOverlay() },
-        Step("Bildirimler", "İzin verildi",
-            "ClickLab çalışırken bildirimde görünür. Kablosuz eşleme kodunu da buraya yazarsın.", "İzin ver", hasNotif()) { requestNotif() },
-        Step("Pil", "Kısıtlama yok",
-            "Pil kısıtlaması açık kalırsa uzun oyunlarda ClickLab kapanabilir.", "İzin ver", batteryOk() || store.batterySeen()) { requestBattery() },
-        Step("Etkinleştir", "ClickLab aktif",
-            "Kablosuz hata ayıklama ile telefonu bir kez eşle. Sonra kendiliğinden hatırlar.", "Etkinleştir", active) { go(1) },
-        Step("Oyun seç", "Oyun eklendi",
-            "ClickLab sadece kitaplığına eklediğin oyunlarda çalışır.", "Oyun ekle", store.games().isNotEmpty()) { openPicker() }
-    )
-
     private fun setupView(): View {
-        val steps = setupSteps()
-        val firstOpen = steps.indexOfFirst { !it.done }.let { if (it < 0) steps.lastIndex else it }
-        val cur = if (setupPick in steps.indices) setupPick else firstOpen
+        val steps = listOf(
+            Step("Oyunun üstünde çizim", "İzin verildi",
+                "ClickLab'ın halkaları ve düğmeyi oyunun üstüne çizebilmesi için \"diğer uygulamaların üzerinde göster\" iznini ver.",
+                "İzin ver", hasOverlay()) { requestOverlay() },
+            Step("Bildirimler", "İzin verildi",
+                "ClickLab çalışırken sabit bir bildirim gösterir. Kablosuz eşleme kodunu girmek için de bu izin gerekir.",
+                "İzin ver", hasNotif()) { requestNotif() },
+            Step("Pil", "Kısıtlama yok",
+                "Uzun oyunlarda ClickLab'ın arka planda kapanmaması için pil kısıtlamasını kaldır.",
+                "İzin ver", batteryOk() || store.batterySeen()) { requestBattery() },
+            Step("Etkinleştir", "ClickLab aktif.",
+                "Kablosuz hata ayıklama ile telefonla bir kez eşleş. Bundan sonra ClickLab kendi kendine başlar.",
+                "Etkinleştir", active) { go(1) },
+            Step("İlk oyunun", "Oyun eklendi.",
+                "ClickLab yalnızca kitaplığına eklediğin oyunlarda çalışır. Oynamak istediğin oyunu seç.",
+                "Oyun ekle", store.games().isNotEmpty()) { openPicker() }
+        )
         val doneCount = steps.count { it.done }
+        val current = steps.indexOfFirst { !it.done }.let { if (it < 0) steps.size - 1 else it }
 
-        val root = hbox()
+        val col = vbox()
 
-        // sol: adım listesi
-        val rail = vbox()
-        rail.addView(wordmark())
-        rail.addView(tv("Kurulum", 30f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 14, 0, 0))
-        rail.addView(tv("$doneCount / ${steps.size} adım hazır", 14f, Pal.GRAY), lp(wrap, wrap, 0f, 0, 2, 0, 12))
-        steps.forEachIndexed { i, s ->
-            val row = hbox()
-            row.setPadding(dp(10), dp(7), dp(12), dp(9))
-            row.background = if (i == cur) chamfer(Color.argb(235, 58, 36, 97), Pal.ACCENT, 8, 2f)
-            else chamfer(Color.argb(0, 0, 0, 0), Color.TRANSPARENT, 8, 0f)
-            val st = if (s.done) 2 else if (i == firstOpen) 1 else 0
-            row.addView(PixelBadge(this, i + 1, st), lp(dp(26), dp(26), 0f, 0, 0, 10, 0))
-            val label = tv(s.title, 16f, if (s.done) Pal.GREEN else if (i == cur) Pal.TEXT else Pal.GRAY, true)
-            row.addView(label)
-            row.setOnClickListener { setupPick = i; render() }
-            rail.addView(row, lp(match, wrap, 0f, 0, 0, 0, 4))
-        }
-        root.addView(rail, LinearLayout.LayoutParams(0, match, 0.75f).apply { rightMargin = dp(26) })
-
-        // sağ: seçili adımın kartı
-        val s = steps[cur]
-        val card = vbox()
-        card.background = panel(fillAlpha = 220, cut = 16)
-        card.setPadding(dp(22), dp(16), dp(22), dp(18))
-
-        card.addView(SegBar(this, steps.map { it.done }, cur), lp(match, dp(8)))
+        val top = hbox()
+        top.addView(wordmark())
+        top.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(tv("$doneCount / ${steps.size}", 15f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 0, 12, 0))
+        top.addView(PixelProgress(this, steps.size, doneCount), lp(dp(150), dp(12)))
+        col.addView(top)
 
         val mid = hbox()
-        mid.gravity = Gravity.CENTER_VERTICAL
-        val art = StepArt(this, cur, if (s.done) 2 else 1)
-        mid.addView(art, lp(dp(96), dp(96), 0f, 0, 0, 20, 0))
-        val txt = vbox()
-        txt.addView(tv("ADIM ${cur + 1}", 13f, Pal.PEACH, true).apply { typeface = pixelFont() })
-        txt.addView(tv(s.title, 28f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 3, 0, 0))
-        val desc = tv(if (s.done) s.doneText + "." else s.todoText, 16f, if (s.done) Pal.GREEN else Pal.GRAY)
-        txt.addView(desc, lp(match, wrap, 0f, 0, 8, 0, 0))
-        mid.addView(txt, LinearLayout.LayoutParams(0, wrap, 1f))
-        card.addView(mid, lp(match, 0, 1f, 0, 14, 0, 0))
+        val s = steps[current]
+        val card = vbox()
+        card.background = panel(fillAlpha = 228, stroke = Pal.ACCENT, cut = 16)
+        card.setPadding(dp(24), dp(20), dp(24), dp(22))
+        card.addView(tv("Adım ${current + 1} / ${steps.size}", 13f, Pal.PEACH, true).apply { typeface = pixelFont() })
+        card.addView(tv(s.title, 28f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 6, 0, 0))
+        card.addView(tv(s.todoText, 15f, Pal.TEXT), lp(match, wrap, 0f, 0, 10, 0, 0))
+        card.addView(spacer(), LinearLayout.LayoutParams(match, 0, 1f))
+        val goBtn = CButton(this, s.btn, true, 18f)
+        goBtn.setOnClickListener { s.action() }
+        card.addView(goBtn, lp(match, dp(56)))
+        card.alpha = 0f
+        card.translationX = -dpf(28f)
+        card.post { card.animate().alpha(1f).translationX(0f).setDuration(240).start() }
+        mid.addView(card, LinearLayout.LayoutParams(0, match, 1.25f))
+        mid.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
+        col.addView(mid, lp(match, 0, 1f, 0, 14, 0, 12))
 
-        val foot = hbox()
-        val prev = CButton(this, "Geri", false, 14f)
-        prev.setOnClickListener { setupPick = (cur - 1).coerceAtLeast(0); render() }
-        val next = CButton(this, "İleri", false, 14f)
-        next.setOnClickListener { setupPick = (cur + 1).coerceAtMost(steps.lastIndex); render() }
-        if (cur == 0) prev.alpha = 0.35f
-        if (cur == steps.lastIndex) next.alpha = 0.35f
-        foot.addView(prev, lp(wrap, dp(50), 0f, 0, 0, 8, 0))
-        foot.addView(next, lp(wrap, dp(50), 0f, 0, 0, 0, 0))
-        foot.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
-        if (s.done) {
-            foot.addView(tv("Tamam", 16f, Pal.GREEN, true), lp(wrap, wrap, 0f, 0, 0, 14, 0))
-            if (cur < steps.lastIndex) {
-                val nextBtn = CButton(this, "Sonraki", true, 15f)
-                nextBtn.setOnClickListener { setupPick = cur + 1; render() }
-                foot.addView(nextBtn, lp(dp(140), dp(50)))
+        val chips = hbox()
+        steps.forEachIndexed { i, st ->
+            val state = if (st.done) 2 else if (i == current) 1 else 0
+            val chip = hbox()
+            chip.setPadding(dp(8), dp(6), dp(10), dp(9))
+            chip.background = when (state) {
+                1 -> chamfer(Color.argb(235, 58, 36, 97), Pal.ACCENT, 8, 2f)
+                2 -> chamfer(Color.argb(200, 31, 19, 54), Pal.GREEN_BG, 8, 2f)
+                else -> chamfer(Color.argb(180, 31, 19, 54), Pal.LINE, 8, 2f)
             }
-        } else {
-            val actBtn = CButton(this, s.btn, true, 15f)
-            actBtn.setOnClickListener { s.action() }
-            foot.addView(actBtn, lp(wrap, dp(50)))
+            chip.addView(PixelBadge(this, i + 1, state), lp(dp(22), dp(22), 0f, 0, 0, 7, 0))
+            chip.addView(tv(st.title, 12f, if (state == 0) Pal.GRAY else Pal.TEXT, true).apply { maxLines = 1 })
+            chips.addView(chip, lp(0, wrap, 1f, 0, 0, if (i < steps.size - 1) 8 else 0, 0))
         }
-        card.addView(foot)
-        root.addView(card, LinearLayout.LayoutParams(0, wrap, 1.35f))
-        return screen(root, heavy = true)
+        col.addView(chips)
+        return screen(col, heavy = false)
     }
 
 
     // ---------- ana ekran ----------
 
     private fun homeView(): View {
-        val col = vbox()
-        val top = hbox()
-        top.addView(wordmark())
-        top.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
-        val status = hbox()
-        status.setPadding(dp(12), dp(6), dp(14), dp(8))
-        status.background = chamfer(Color.argb(210, 31, 19, 54), if (active) Pal.GREEN_BG else Pal.LINE, 8, 2f)
-        val dot = tv("●", 12f, if (active) Pal.GREEN else Pal.DIM, false)
-        status.addView(dot, lp(wrap, wrap, 0f, 0, 0, 8, 0))
-        status.addView(tv(if (active) "ClickLab açık" else "ClickLab kapalı", 14f, if (active) Pal.TEXT else Pal.GRAY, true))
-        status.setOnClickListener { if (!active) go(1) }
-        top.addView(status, lp(wrap, wrap, 0f, 0, 0, 14, 0))
-        top.addView(pixelIconButton(G.GEAR) { go(2) }, lp(dp(40), dp(43)))
-        col.addView(top)
-
-        col.addView(spacer(), LinearLayout.LayoutParams(match, 0, 1f))
-
+        val root = FrameLayout(this)
         val games = store.games()
         val sel = store.selected()
 
-        val dock = hbox()
-        dock.background = panel(fillAlpha = 215, cut = 16)
-        dock.setPadding(dp(16), dp(12), dp(16), dp(16))
+        // Sol panel: oyun + oynat
+        val side = vbox()
+        side.background = panel(fillAlpha = 222, cut = 16)
+        side.setPadding(dp(16), dp(14), dp(16), dp(18))
+        side.addView(wordmark())
 
-        val strip = LinearLayout(this)
-        strip.orientation = LinearLayout.HORIZONTAL
-        strip.gravity = Gravity.CENTER_VERTICAL
-        val add = AddTile(this)
-        add.setOnClickListener { openPicker() }
-        strip.addView(add, lp(dp(86), dp(86), 0f, 0, 6, 12, 0))
-        val login = LoginTile(this)
-        login.setOnClickListener { showLogin() }
-        strip.addView(login, lp(dp(86), dp(86), 0f, 0, 6, 16, 0))
-        for (g in games) {
-            val selected = g == sel
-            val size = if (selected) dp(92) else dp(76)
-            val tile = FrameLayout(this)
-            tile.background = if (selected) chamfer(Pal.CARD_HI, Pal.ACCENT, 10, 3f) else chamfer(Pal.CARD, Pal.LINE, 10, 2f)
-            val img = ImageView(this)
-            try { img.setImageDrawable(packageManager.getApplicationIcon(g)) } catch (e: PackageManager.NameNotFoundException) { }
-            img.scaleType = ImageView.ScaleType.FIT_CENTER
-            val pd = dp(9)
-            tile.setPadding(pd, pd, pd, pd)
-            tile.addView(img, FrameLayout.LayoutParams(match, match))
-            tile.setOnClickListener { store.setSelected(g); render() }
-            tile.setOnLongClickListener { confirmRemove(g); true }
-            strip.addView(tile, lp(size, size, 0f, 0, 6, 16, 0))
-        }
-        val hs = HorizontalScrollView(this)
-        hs.isHorizontalScrollBarEnabled = false
-        hs.clipChildren = false
-        hs.addView(strip, FrameLayout.LayoutParams(wrap, match))
-        dock.addView(hs, LinearLayout.LayoutParams(0, wrap, 1.15f))
-
-        val names = vbox()
         if (sel != null) {
-            val t = tv(labelOf(sel), 20f, Pal.CREAM, true)
+            val cardRow = hbox()
+            val tile = FrameLayout(this)
+            tile.background = chamfer(Pal.CARD_HI, Pal.ACCENT, 10, 3f)
+            val img = ImageView(this)
+            try { img.setImageDrawable(packageManager.getApplicationIcon(sel)) } catch (e: PackageManager.NameNotFoundException) { }
+            img.scaleType = ImageView.ScaleType.FIT_CENTER
+            tile.setPadding(dp(8), dp(8), dp(8), dp(8))
+            tile.addView(img, FrameLayout.LayoutParams(match, match))
+            tile.post { tile.bob(dpf(3f)) }
+            cardRow.addView(tile, lp(dp(78), dp(78), 0f, 0, 0, 12, 0))
+            val names = vbox()
+            val t = tv(labelOf(sel), 17f, Pal.CREAM, true)
             t.typeface = pixelFont()
-            t.maxLines = 1
+            t.maxLines = 2
             t.ellipsize = TextUtils.TruncateAt.END
             names.addView(t)
-            val hint = tv("Oyna'ya bas, oyunda ClickLab düğmesine dokun ve tetikleri yeniden düzenle.", 12f, Pal.GRAY)
-            hint.maxLines = 2
-            hint.ellipsize = TextUtils.TruncateAt.END
-            names.addView(hint, lp(match, wrap, 0f, 0, 3, 0, 0))
-        } else {
-            val t = tv("Bir oyunla başla", 18f, Pal.CREAM, true)
-            t.typeface = pixelFont()
-            names.addView(t)
-            names.addView(tv("Soldaki kutuya dokunup oyununu ekle.", 12f, Pal.GRAY), lp(match, wrap, 0f, 0, 3, 0, 0))
-        }
-        dock.addView(names, LinearLayout.LayoutParams(0, wrap, 1f).apply { leftMargin = dp(6); rightMargin = dp(14) })
-        if (sel != null) {
-            val play = CButton(this, "Oyna", true, 18f)
+            names.addView(tv("Oyunda ClickLab düğmesine dokun.", 12f, Pal.GRAY), lp(match, wrap, 0f, 0, 3, 0, 0))
+            cardRow.addView(names, LinearLayout.LayoutParams(0, wrap, 1f))
+            side.addView(cardRow, lp(match, wrap, 0f, 0, 14, 0, 0))
+
+            val strip = LinearLayout(this)
+            strip.orientation = LinearLayout.HORIZONTAL
+            strip.gravity = Gravity.CENTER_VERTICAL
+            for (g in games) {
+                val selected = g == sel
+                val small = FrameLayout(this)
+                small.background = if (selected) chamfer(Pal.CARD_HI, Pal.ACCENT, 8, 2.5f) else chamfer(Pal.CARD, Pal.LINE, 8, 2f)
+                val im = ImageView(this)
+                try { im.setImageDrawable(packageManager.getApplicationIcon(g)) } catch (e: PackageManager.NameNotFoundException) { }
+                im.scaleType = ImageView.ScaleType.FIT_CENTER
+                small.setPadding(dp(6), dp(6), dp(6), dp(6))
+                small.addView(im, FrameLayout.LayoutParams(match, match))
+                small.setOnClickListener { store.setSelected(g); render() }
+                small.setOnLongClickListener { confirmRemove(g); true }
+                strip.addView(small, lp(dp(46), dp(46), 0f, 0, 0, 8, 0))
+            }
+            val plus = CButton(this, "+", false, 18f)
+            plus.setPadding(dp(0), dp(2), dp(0), dp(5))
+            plus.setOnClickListener { openPicker() }
+            strip.addView(plus, lp(dp(46), dp(46)))
+            val hs = HorizontalScrollView(this)
+            hs.isHorizontalScrollBarEnabled = false
+            hs.addView(strip, FrameLayout.LayoutParams(wrap, wrap))
+            side.addView(hs, lp(match, wrap, 0f, 0, 12, 0, 0))
+
+            side.addView(spacer(), LinearLayout.LayoutParams(match, 0, 1f))
+            val play = CButton(this, "▶ Oyna", true, 20f)
             play.setOnClickListener { play(sel) }
-            dock.addView(play, lp(dp(150), dp(56)))
-        }
-        col.addView(dock)
-        return screen(col, heavy = false)
-    }
-
-
-    private fun showLogin() {
-        val dlg = android.app.Dialog(this)
-        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        val box = vbox()
-        box.background = chamfer(Color.rgb(31, 19, 54), Pal.LINE, 14, 2f)
-        box.setPadding(dp(22), dp(18), dp(22), dp(20))
-        box.addView(tv("Yetkili giriş", 22f, Pal.CREAM, true).apply { typeface = pixelFont() })
-
-        fun closeAndRefresh() { dlg.dismiss(); render() }
-
-        if (Auth.unlocked) {
-            box.addView(tv("Giriş açık. 99 CPS'e kadar çıkabilirsin.", 14f, Pal.GREEN), lp(match, wrap, 0f, 0, 8, 0, 14))
-            val row = hbox()
-            val out = CButton(this, "Çıkış yap", false, 15f)
-            out.setOnClickListener { Auth.lock(); closeAndRefresh() }
-            val ok = CButton(this, "Tamam", true, 15f)
-            ok.setOnClickListener { dlg.dismiss() }
-            row.addView(out, lp(0, dp(48), 1f, 0, 0, 8, 0))
-            row.addView(ok, lp(0, dp(48), 1f))
-            box.addView(row)
+            side.addView(play, lp(match, dp(58)))
         } else {
-            box.addView(tv("50 CPS ve üzeri için gerekli.", 14f, Pal.GRAY), lp(match, wrap, 0f, 0, 6, 0, 12))
-            fun field(hint: String, pass: Boolean): EditText = EditText(this).apply {
-                setHint(hint)
-                setHintTextColor(Pal.DIM)
-                setTextColor(Color.WHITE)
-                setSingleLine(true)
-                background = chamfer(Pal.CARD, Pal.LINE, 8, 2f)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                inputType = if (pass) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            }
-            val u = field("Kullanıcı adı", false)
-            val p = field("Şifre", true)
-            p.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
-            box.addView(u, lp(match, dp(46), 0f, 0, 0, 0, 8))
-            box.addView(p, lp(match, dp(46)))
-            val err = tv("", 13f, Pal.RED, true)
-            err.visibility = View.GONE
-            box.addView(err, lp(match, wrap, 0f, 0, 8, 0, 0))
-            val row = hbox()
-            val cancel = CButton(this, "Vazgeç", false, 15f)
-            cancel.setOnClickListener { dlg.dismiss() }
-            val ok = CButton(this, "Giriş yap", true, 15f)
-            fun attempt() {
-                if (Auth.tryLogin(u.text.toString(), p.text.toString())) {
-                    toast("Yetkili giriş açıldı.")
-                    closeAndRefresh()
-                } else {
-                    err.text = "Kullanıcı adı ya da şifre hatalı."
-                    err.visibility = View.VISIBLE
-                }
-            }
-            ok.setOnClickListener { attempt() }
-            p.setOnEditorActionListener { _, _, _ -> attempt(); true }
-            row.addView(cancel, lp(0, dp(48), 1f, 0, 0, 8, 0))
-            row.addView(ok, lp(0, dp(48), 1.3f))
-            box.addView(row, lp(match, wrap, 0f, 0, 14, 0, 0))
+            side.addView(spacer(), LinearLayout.LayoutParams(match, 0, 1f))
+            val add = AddTile(this)
+            add.setOnClickListener { openPicker() }
+            side.addView(add, lp(match, dp(120)))
+            side.addView(tv("Bir oyunla başla", 15f, Pal.CREAM, true).apply { typeface = pixelFont() }, lp(wrap, wrap, 0f, 0, 12, 0, 0))
+            side.addView(tv("Kutuya dokunup oyununu ekle.", 12f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 0))
+            side.addView(spacer(), LinearLayout.LayoutParams(match, 0, 1f))
         }
+        root.addView(side, FrameLayout.LayoutParams(dp(268), match, Gravity.START))
 
-        val sv = ScrollView(this)
-        sv.isVerticalScrollBarEnabled = false
-        sv.addView(box)
-        dlg.setContentView(sv)
-        dlg.window?.let {
-            it.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            it.setLayout(dp(420), WindowManager.LayoutParams.WRAP_CONTENT)
-            it.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        }
-        dlg.show()
+        // Sağ üst: yetkili giriş, durum, ayarlar
+        val top = hbox()
+        val login = CButton(this, if (Auth.unlocked) "Yetkili ✓" else "Yetkili giriş", Auth.unlocked, 12f)
+        login.setPadding(dp(12), dp(7), dp(12), dp(10))
+        login.setOnClickListener { if (Auth.unlocked) confirmLogout() else showAuthDialog() }
+        top.addView(login, lp(wrap, wrap, 0f, 0, 0, 10, 0))
+        val status = hbox()
+        status.setPadding(dp(12), dp(6), dp(14), dp(8))
+        status.background = chamfer(Color.argb(215, 31, 19, 54), if (active) Pal.GREEN_BG else Pal.LINE, 8, 2f)
+        val dot = tv("●", 12f, if (active) Pal.GREEN else Pal.DIM, false)
+        if (active) pulseDot(dot)
+        status.addView(dot, lp(wrap, wrap, 0f, 0, 0, 8, 0))
+        status.addView(tv(if (active) "ClickLab açık" else "ClickLab kapalı", 14f, if (active) Pal.TEXT else Pal.GRAY, true))
+        status.setOnClickListener { if (!active) go(1) }
+        top.addView(status, lp(wrap, wrap, 0f, 0, 0, 10, 0))
+        top.addView(pixelIconButton(G.GEAR) { go(2) }, lp(dp(40), dp(43)))
+        root.addView(top, FrameLayout.LayoutParams(wrap, wrap, Gravity.END or Gravity.TOP))
+        return screen(root, heavy = false)
     }
+
 
     private fun labelOf(pkg: String): String = try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
@@ -837,12 +845,21 @@ class MainActivity : Activity() {
         r.addView(sectionTitle("İzinler"))
         fun perm(title: String, sub: String, granted: Boolean, act: () -> Unit): View {
             val b = if (granted) null else CButton(this, "İzin ver", false, 13f).apply { setOnClickListener { act() } }
-            return settingRow(title, sub, b, if (granted) "İzin verildi" else null, true)
+            return settingRow(title, sub, b, if (granted) "✓ İzin verildi" else null, true)
         }
         r.addView(perm("Diğer uygulamaların üzerinde göster", "Halkaları ve düğmeyi oyunda gösterir.", hasOverlay()) { requestOverlay() })
         r.addView(perm("Bildirimler", "ClickLab'ın çalıştığını gösterir. Eşleme için de gerekir.", hasNotif()) { requestNotif() })
         val bat = if (batteryOk()) null else CButton(this, "İzin ver", false, 13f).apply { setOnClickListener { requestBattery() } }
-        r.addView(settingRow("Pil", "Uzun oyunların yarıda kesilmesini önler.", bat, if (batteryOk()) "Kısıtlama yok" else null, true))
+        r.addView(settingRow("Pil", "Uzun oyunların yarıda kesilmesini önler.", bat, if (batteryOk()) "✓ Kısıtlama yok" else null, true))
+        r.addView(sectionTitle("Yetkili"), lp(match, wrap, 0f, 0, 12, 0, 0))
+        val authBtn = CButton(this, if (Auth.unlocked) "Çıkış yap" else "Giriş yap", false, 13f)
+        authBtn.setOnClickListener { if (Auth.unlocked) confirmLogout() else showAuthDialog() }
+        r.addView(
+            settingRow(
+                if (Auth.unlocked) "Yetkili giriş açık" else "Yetkili giriş kapalı",
+                if (Auth.unlocked) "99 CPS'e kadar çıkabilirsin." else "50 CPS ve üzeri için gerekli.", authBtn
+            )
+        )
         r.addView(sectionTitle("Hakkında"), lp(match, wrap, 0f, 0, 12, 0, 0))
         val about = hbox()
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }

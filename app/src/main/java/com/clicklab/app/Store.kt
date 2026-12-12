@@ -9,6 +9,8 @@ class Store(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("clicklab_prefs", Context.MODE_PRIVATE)
 
+    init { Auth.attach(context) }
+
     fun games(): List<String> =
         (prefs.getString("games", "") ?: "").split('\n').filter { it.isNotBlank() }
 

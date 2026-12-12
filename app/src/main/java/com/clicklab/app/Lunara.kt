@@ -1,6 +1,7 @@
 package com.clicklab.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
@@ -21,26 +22,53 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Arka plan: res/raw/lunara_bg.gif hareketli çizilir. GIF ekrana tamamen sığacak şekilde
- * ortalanır; kenarlarda kalan boşluk gif'in kendi gökyüzü renkleriyle doldurulur.
- * Üstüne okunabilirlik için koyu bir perde çekilir. GIF açılamazsa sabit bir gün batımı çizilir.
+ * Arka plan: res/raw/lunara_bg.gif hareketli olarak çizilir ve ekrana tamamen SIĞDIRILIR (kırpılmaz).
+ * Görselin kapladığı alanın dışında kalan boşluklar, görselin kenar piksellerinden alınan renk geçişiyle
+ * doldurulur; böylece kenarlar belli olmaz. Üzerine okunabilirlik için bir perde çekilir.
+ * GIF açılamazsa aynı renklerde sabit bir gün batımı geçişi çizilir.
  */
 class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: Int) : View(ctx) {
     private var art: Drawable? = null
     private val scrim = Paint()
     private val fallback = Paint()
-    private val side = Paint()
+    private val barL = Paint()
+    private val barR = Paint()
+    private val barSolid = Paint()
+    private var edgeL: IntArray? = null
+    private var edgeR: IntArray? = null
+    private var topC = Color.parseColor("#2B1A55")
+    private var botC = Color.parseColor("#5A2A5E")
 
     init {
         try {
-            val d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ctx.resources, R.raw.lunara_bg))
+            val src = ImageDecoder.createSource(ctx.resources, R.raw.lunara_bg)
+            val d = ImageDecoder.decodeDrawable(src)
             d.isFilterBitmap = false
             if (d is AnimatedImageDrawable) d.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
             d.callback = this
             art = d
+            sampleEdges(ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.resources, R.raw.lunara_bg)))
         } catch (e: Throwable) {
-            art = null
+            if (art == null) art = null
         }
+    }
+
+    private fun avg(bmp: Bitmap, x0: Int, x1: Int, y0: Int, y1: Int): Int {
+        var r = 0; var g = 0; var b = 0; var n = 0
+        for (y in y0 until max(y0 + 1, y1)) for (x in x0..x1) {
+            val c = bmp.getPixel(x.coerceIn(0, bmp.width - 1), y.coerceIn(0, bmp.height - 1))
+            r += Color.red(c); g += Color.green(c); b += Color.blue(c); n++
+        }
+        return if (n == 0) Color.BLACK else Color.rgb(r / n, g / n, b / n)
+    }
+
+    private fun sampleEdges(bmp: Bitmap) {
+        val n = 32
+        val h = bmp.height
+        edgeL = IntArray(n) { i -> avg(bmp, 0, 2, i * h / n, (i + 1) * h / n) }
+        edgeR = IntArray(n) { i -> avg(bmp, bmp.width - 3, bmp.width - 1, i * h / n, (i + 1) * h / n) }
+        topC = avg(bmp, 0, bmp.width - 1, 0, 2)
+        botC = avg(bmp, 0, bmp.width - 1, h - 3, h)
     }
 
     override fun verifyDrawable(who: Drawable): Boolean = who === art || super.verifyDrawable(who)
@@ -55,6 +83,11 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
         super.onDetachedFromWindow()
     }
 
+    private var imgL = 0
+    private var imgT = 0
+    private var imgR = 0
+    private var imgB = 0
+
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
         val d = art
@@ -64,16 +97,18 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
             val sc = min(w / iw, h / ih)
             val sw = (iw * sc).roundToInt()
             val sh = (ih * sc).roundToInt()
-            val left = (w - sw) / 2
-            val top = (h - sh) / 2
-            d.setBounds(left, top, left + sw, top + sh)
+            imgL = (w - sw) / 2
+            imgT = (h - sh) / 2
+            imgR = imgL + sw
+            imgB = imgT + sh
+            d.setBounds(imgL, imgT, imgR, imgB)
+            val l = edgeL
+            val r = edgeR
+            if (l != null && r != null) {
+                barL.shader = LinearGradient(0f, imgT.toFloat(), 0f, imgB.toFloat(), l, null, Shader.TileMode.CLAMP)
+                barR.shader = LinearGradient(0f, imgT.toFloat(), 0f, imgB.toFloat(), r, null, Shader.TileMode.CLAMP)
+            }
         }
-        val sky = intArrayOf(
-            Color.parseColor("#2C1650"), Color.parseColor("#6A2468"), Color.parseColor("#B83A6A"),
-            Color.parseColor("#EE6A50"), Color.parseColor("#B8503F"), Color.parseColor("#5A1E3C")
-        )
-        val stops = floatArrayOf(0f, 0.2f, 0.4f, 0.65f, 0.88f, 1f)
-        side.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), sky, stops, Shader.TileMode.CLAMP)
         scrim.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), scrimTop, scrimBottom, Shader.TileMode.CLAMP)
         fallback.shader = LinearGradient(
             0f, 0f, 0f, h.toFloat(),
@@ -83,14 +118,31 @@ class SkyView(ctx: Context, private val scrimTop: Int, private val scrimBottom: 
     }
 
     override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
         val d = art
         if (d != null) {
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), side)
+            if (imgL > 0) {
+                if (barL.shader != null) {
+                    c.drawRect(0f, 0f, imgL.toFloat(), h, barL)
+                    c.drawRect(imgR.toFloat(), 0f, w, h, barR)
+                } else {
+                    barSolid.color = topC
+                    c.drawRect(0f, 0f, imgL.toFloat(), h, barSolid)
+                    c.drawRect(imgR.toFloat(), 0f, w, h, barSolid)
+                }
+            }
+            if (imgT > 0) {
+                barSolid.color = topC
+                c.drawRect(0f, 0f, w, imgT.toFloat(), barSolid)
+                barSolid.color = botC
+                c.drawRect(0f, imgB.toFloat(), w, h, barSolid)
+            }
             d.draw(c)
         } else {
-            c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fallback)
+            c.drawRect(0f, 0f, w, h, fallback)
         }
-        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
+        c.drawRect(0f, 0f, w, h, scrim)
     }
 }
 
@@ -231,153 +283,6 @@ class AddTile(ctx: Context) : View(ctx) {
     private val tmp = Path()
 }
 
-/** Ana ekrandaki "Yetkili giriş" karosu. Giriş yapılmışsa yeşil görünür. */
-class LoginTile(ctx: Context) : View(ctx) {
-    private val p = Paint()
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = pixelFont()
-    }
-    private val tmp = Path()
-
-    override fun onDraw(c: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val on = Auth.unlocked
-        val u = max(2f, w / 40f)
-        p.color = if (on) Pal.GREEN_BG else Pal.PANEL
-        pixelPath(tmp, 0f, 0f, w, h, u * 2f)
-        c.drawPath(tmp, p)
-        p.color = if (on) Pal.GREEN else Pal.LINE
-        var x = u * 3f
-        while (x < w - u * 4f) {
-            c.drawRect(x, u, x + u * 2f, u * 2f, p)
-            c.drawRect(x, h - u * 2f, x + u * 2f, h - u, p)
-            x += u * 4f
-        }
-        var y = u * 3f
-        while (y < h - u * 4f) {
-            c.drawRect(u, y, u * 2f, y + u * 2f, p)
-            c.drawRect(w - u * 2f, y, w - u, y + u * 2f, p)
-            y += u * 4f
-        }
-        // anahtar: halka + sap + iki diş
-        val cx = w / 2f
-        val cy = h * 0.40f
-        val a = u * 2.2f
-        p.color = if (on) Pal.GREEN else Pal.ACCENT
-        c.drawRect(cx - a * 4f, cy - a * 1.5f, cx - a, cy + a * 1.5f, p)
-        p.color = if (on) Pal.GREEN_BG else Pal.PANEL
-        c.drawRect(cx - a * 3f, cy - a * 0.5f, cx - a * 2f, cy + a * 0.5f, p)
-        p.color = if (on) Pal.GREEN else Pal.ACCENT
-        c.drawRect(cx - a, cy - a * 0.5f, cx + a * 4f, cy + a * 0.5f, p)
-        c.drawRect(cx + a * 2f, cy + a * 0.5f, cx + a * 3f, cy + a * 1.8f, p)
-        c.drawRect(cx + a * 3.5f, cy + a * 0.5f, cx + a * 4f, cy + a * 1.5f, p)
-        txt.color = if (on) Pal.GREEN else Pal.TEXT
-        txt.textSize = h * 0.105f
-        c.drawText(if (on) "Giriş açık" else "Yetkili giriş", cx, h * 0.84f, txt)
-    }
-}
-
-/** Kurulum kartının üstündeki ince ilerleme şeridi: her adım bir parça. */
-class SegBar(ctx: Context, private val done: List<Boolean>, private val cur: Int) : View(ctx) {
-    private val p = Paint()
-
-    override fun onDraw(c: Canvas) {
-        val n = done.size
-        if (n == 0) return
-        val gap = context.dpf(5f)
-        val w = (width - gap * (n - 1)) / n
-        for (i in 0 until n) {
-            p.color = when {
-                done[i] -> Pal.GREEN
-                i == cur -> Pal.ACCENT
-                else -> Pal.CARD_HI
-            }
-            val x = i * (w + gap)
-            c.drawRect(x, 0f, x + w, height.toFloat(), p)
-        }
-    }
-}
-
-/** Kurulum adımlarının sade çizgi simgeleri (üstte göster, bildirim, pil, etkinleştir, oyun). */
-class StepArt(ctx: Context, private val kind: Int, private val state: Int) : View(ctx) {
-    private val chip = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val solid = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val path = Path()
-
-    override fun onDraw(c: Canvas) {
-        val s = min(width, height).toFloat()
-        val ox = (width - s) / 2f
-        val oy = (height - s) / 2f
-        fun X(v: Float) = ox + v * s
-        fun Y(v: Float) = oy + v * s
-
-        chip.style = Paint.Style.FILL
-        chip.color = Pal.CARD
-        c.drawRoundRect(ox, oy, ox + s, oy + s, s * 0.2f, s * 0.2f, chip)
-        chip.style = Paint.Style.STROKE
-        chip.strokeWidth = s * 0.02f
-        chip.color = Pal.LINE
-        c.drawRoundRect(ox, oy, ox + s, oy + s, s * 0.2f, s * 0.2f, chip)
-
-        val col = if (state == 2) Pal.GREEN else Pal.ACCENT_HI
-        ink.color = col
-        ink.strokeWidth = s * 0.055f
-        solid.color = col
-
-        when (kind) {
-            0 -> { // üst üste iki pencere
-                c.drawRoundRect(X(0.20f), Y(0.20f), X(0.68f), Y(0.60f), s * 0.05f, s * 0.05f, ink)
-                chip.style = Paint.Style.FILL
-                chip.color = Pal.CARD
-                c.drawRoundRect(X(0.32f), Y(0.38f), X(0.80f), Y(0.80f), s * 0.05f, s * 0.05f, chip)
-                c.drawRoundRect(X(0.32f), Y(0.38f), X(0.80f), Y(0.80f), s * 0.05f, s * 0.05f, ink)
-            }
-            1 -> { // zil
-                path.reset()
-                path.moveTo(X(0.24f), Y(0.68f))
-                path.lineTo(X(0.31f), Y(0.60f))
-                path.lineTo(X(0.31f), Y(0.46f))
-                path.cubicTo(X(0.31f), Y(0.33f), X(0.40f), Y(0.25f), X(0.50f), Y(0.25f))
-                path.cubicTo(X(0.60f), Y(0.25f), X(0.69f), Y(0.33f), X(0.69f), Y(0.46f))
-                path.lineTo(X(0.69f), Y(0.60f))
-                path.lineTo(X(0.76f), Y(0.68f))
-                path.close()
-                c.drawPath(path, ink)
-                c.drawArc(X(0.42f), Y(0.70f), X(0.58f), Y(0.86f), 0f, 180f, false, ink)
-                c.drawLine(X(0.50f), Y(0.17f), X(0.50f), Y(0.25f), ink)
-            }
-            2 -> { // pil
-                c.drawRoundRect(X(0.16f), Y(0.34f), X(0.78f), Y(0.66f), s * 0.05f, s * 0.05f, ink)
-                c.drawLine(X(0.84f), Y(0.44f), X(0.84f), Y(0.56f), ink)
-                path.reset()
-                path.moveTo(X(0.50f), Y(0.40f))
-                path.lineTo(X(0.40f), Y(0.52f))
-                path.lineTo(X(0.52f), Y(0.52f))
-                path.lineTo(X(0.43f), Y(0.62f))
-                c.drawPath(path, ink)
-            }
-            3 -> { // güç / etkinleştir
-                c.drawArc(X(0.26f), Y(0.28f), X(0.74f), Y(0.76f), -55f, 290f, false, ink)
-                c.drawLine(X(0.50f), Y(0.20f), X(0.50f), Y(0.48f), ink)
-            }
-            else -> { // oyun kolu
-                c.drawRoundRect(X(0.14f), Y(0.32f), X(0.86f), Y(0.70f), s * 0.16f, s * 0.16f, ink)
-                c.drawLine(X(0.28f), Y(0.51f), X(0.42f), Y(0.51f), ink)
-                c.drawLine(X(0.35f), Y(0.44f), X(0.35f), Y(0.58f), ink)
-                c.drawCircle(X(0.62f), Y(0.47f), s * 0.03f, solid)
-                c.drawCircle(X(0.72f), Y(0.55f), s * 0.03f, solid)
-            }
-        }
-    }
-}
-
 /** Görünümü yavaşça aşağı yukarı sallar (görünüm ekrandan kalkınca durur). */
 fun View.bob(amplitudePx: Float, halfPeriodMs: Long = 900L) {
     fun step(up: Boolean) {
@@ -386,4 +291,47 @@ fun View.bob(amplitudePx: Float, halfPeriodMs: Long = 900L) {
             .withEndAction { step(!up) }.start()
     }
     step(true)
+}
+
+/** Kurulum ilerlemesi: tamamlananlar yeşil, sıradaki pembe (yanıp söner), kalanlar sönük bloklar. */
+class PixelProgress(ctx: Context, private val total: Int, private val done: Int) : View(ctx) {
+    private val p = Paint()
+    private var blink = true
+    private val tick = object : Runnable {
+        override fun run() {
+            blink = !blink
+            invalidate()
+            if (isAttachedToWindow) postDelayed(this, 520L)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        postDelayed(tick, 520L)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(tick)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val gap = max(2f, h / 5f)
+        val bw = (w - gap * (total - 1)) / total
+        for (i in 0 until total) {
+            val l = i * (bw + gap)
+            p.color = when {
+                i < done -> Pal.GREEN
+                i == done -> if (blink) Pal.ACCENT else Pal.ACCENT_LO
+                else -> Pal.CARD_HI
+            }
+            c.drawRect(l, 0f, l + bw, h, p)
+            p.color = Pal.SHADOW
+            p.alpha = 70
+            c.drawRect(l, h - gap / 1.5f, l + bw, h, p)
+            p.alpha = 255
+        }
+    }
 }
