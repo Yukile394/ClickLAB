@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 7;
+    static final int VERSION = 8;
 
     private static final class Inj {
         String name;
@@ -321,6 +321,7 @@ public final class InputServer {
      * gerçek parmak ile enjekte edilen dokunuşlar çakışıp oyunun dokunmatiği takılıyordu.
      */
     static void grab(boolean on, boolean immediate) {
+        boolean wasActive = false;
         synchronized (G_LOCK) {
             if (on) {
                 if (gThread != null && gThread.isAlive()) return;
@@ -339,12 +340,15 @@ public final class InputServer {
                 t.start();
             } else {
                 FileInputStream in = gIn;
+                wasActive = gThread != null || in != null;
                 gThread = null;
                 if (in != null) {
                     try { in.close(); } catch (Throwable ignored) { }
                 }
             }
         }
+        // Yakalama kapanırken çalışan tıklama serilerini ve oyuna takılı kalmış enjekte parmakları bırak.
+        if (wasActive) stopAll();
     }
 
     private static boolean tryGrab(FileInputStream in) {
@@ -390,12 +394,14 @@ public final class InputServer {
     }
 
     private static void touchLoop(String path) {
+        final Thread me = Thread.currentThread();
         FileInputStream in = null;
         boolean forward = false;
         int[] bound = null;
         boolean[] fwd = null;
         try {
             in = new FileInputStream(path);
+            if (gThread != me) return; // açılırken GRAB 0 gelmiş: hiç yakalama
             gIn = in;
             evObs = true;
             // Yazma izni olmasa da yakalama çalışır (EVIOCGRAB okuma tanıtıcısıyla yapılır). Yakalamayı parmak
@@ -403,7 +409,7 @@ public final class InputServer {
             boolean wantGrab = !INJS.isEmpty() && scrW > 0 && scrH > 0;
             fwdFail = 0;
             gForward = false;
-            if (wantGrab && grabNow) {
+            if (wantGrab && grabNow && gThread == me) {
                 grabNow = false;
                 wantGrab = false;
                 forward = tryGrab(in);
@@ -425,7 +431,7 @@ public final class InputServer {
             int have = 0;
             while (true) {
                 int r = in.read(buf, have, buf.length - have);
-                if (r < 0) break;
+                if (r < 0 || gThread != me) break;
                 have += r;
                 int off = 0;
                 while (have - off >= sz) {
