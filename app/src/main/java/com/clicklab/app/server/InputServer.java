@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class InputServer {
 
-    static final int VERSION = 6;
+    static final int VERSION = 7;
 
     private static final class Inj {
         String name;
@@ -310,6 +310,8 @@ public final class InputServer {
      * Yakalama başarısız olursa yalnızca izleme yapılır (halka dokunuşu oyuna da gider).
      */
     private static volatile boolean grabNow = false;
+    private static volatile int burstStarts = 0;
+    private static volatile String lastBurst = "-";
 
     static void grab(boolean on) { grab(on, false); }
 
@@ -404,7 +406,6 @@ public final class InputServer {
             if (wantGrab && grabNow) {
                 grabNow = false;
                 wantGrab = false;
-                try { releaseAllContacts(); } catch (Throwable ignored) { }
                 forward = tryGrab(in);
                 gForward = forward;
             }
@@ -439,7 +440,8 @@ public final class InputServer {
                         } else if (code == 0x39) {
                             if (val >= 0) {
                                 trk[cs] = val; down[cs] = true; dirty[cs] = true;
-                                synchronized (EV_LOCK) { own[cs] = val >= 50000 || EVS.containsValue(cs); }
+                                final boolean fw = forward;
+                                synchronized (EV_LOCK) { own[cs] = !fw && (val >= 50000 || EVS.containsValue(cs)); }
                             } else {
                                 if (trk[cs] >= 0) { up[cs] = true; dirty[cs] = true; }
                                 trk[cs] = -1;
@@ -471,12 +473,6 @@ public final class InputServer {
                                             down("R" + i, sp[0], sp[1]);
                                             fwd[i] = true;
                                         }
-                                    } else if (forward) {
-                                        // Kendi tetik vuruşumuz: halkanın içine denk gelse bile oyuna ilet,
-                                        // halka olayı üretme (yoksa vuruş yutuluyordu).
-                                        float[] sp = screenXY(sx[i], sy[i]);
-                                        down("R" + i, sp[0], sp[1]);
-                                        fwd[i] = true;
                                     }
                                 } else if (moved[i]) {
                                     moved[i] = false;
@@ -494,7 +490,6 @@ public final class InputServer {
                                         if (bound[i] >= 0) { obsUp(bound[i]); bound[i] = -1; }
                                         if (fwd[i]) { fwd[i] = false; up("R" + i); }
                                     } else {
-                                        if (fwd[i]) { fwd[i] = false; up("R" + i); }
                                         synchronized (EV_LOCK) { if (EVS.containsValue(i)) obsDrops++; }
                                     }
                                     own[i] = false;
@@ -534,10 +529,6 @@ public final class InputServer {
                 gIn = null;
                 gForward = false;
                 evObs = false;
-                // Yakalama bitti: bizim enjekte ettiğimiz parmakları bırak ve Android'in
-                // hayalet parmak sanabileceği tüm temasları kapat (yoksa ekran dokunuşa cevap vermez).
-                try { stopAll(); } catch (Throwable ignored) { }
-                try { releaseAllContacts(); } catch (Throwable ignored) { }
             }
         }
     }
@@ -794,12 +785,9 @@ public final class InputServer {
     // ---------- burst ----------
 
     private static void startBurst(String key, float x, float y, int cps) {
-        Burst old;
-        synchronized (BURSTS) { old = BURSTS.get(key); }
         stopBurst(key);
-        if (old != null) {
-            try { old.join(80); } catch (InterruptedException ignored) { }
-        }
+        burstStarts++;
+        lastBurst = key + "@" + (int) x + "," + (int) y + " " + cps + "cps";
         Burst b = new Burst(key, x, y, Math.min(Math.max(cps, 1), 99));
         b.setDaemon(true);
         synchronized (BURSTS) {
@@ -985,7 +973,7 @@ public final class InputServer {
         } else {
             failCount++;
             // Dokunmatik yakalıyken enjeksiyon çalışmıyorsa telefon kilitlenir: hemen bırak.
-            if (gForward && ++fwdFail >= 8) grab(false);
+            if (gForward && ++fwdFail >= 3) grab(false);
         }
     }
 
@@ -1022,6 +1010,7 @@ public final class InputServer {
         sb.append(" cihaz=").append(devMode == 1 ? "gercek(" + (realDev == -2 ? "?" : String.valueOf(realDev)) + ")" : "sanal");
         sb.append(" mod=").append(injMode).append(" ekran=").append(scrRot).append('/').append(scrW).append('x').append(scrH);
         sb.append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append(" kullanim=").append(useEv() ? "evdev" : "sistem");
+        sb.append(" patlama=").append(burstStarts).append(' ').append(lastBurst);
         sb.append(" son=").append(lastErr.replace('\n', ' '));
         return sb.toString();
     }
