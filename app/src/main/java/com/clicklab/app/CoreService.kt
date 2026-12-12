@@ -80,6 +80,7 @@ class CoreService : Service() {
 
     private var pairFinder: NsdFinder? = null
     @Volatile private var pairPort = -1
+    @Volatile private var lastPairPort = -1
     private var session: GameSession? = null
     private var pollRunnable: Runnable? = null
     private var missStreak = 0
@@ -215,11 +216,13 @@ class CoreService : Service() {
     private fun beginPairing() {
         stopFinder()
         pairPort = -1
+        lastPairPort = -1
         Hub.status = "Eşleme kodu bekleniyor"
         Hub.changed()
         val f = NsdFinder(this, "_adb-tls-pairing._tcp", { _, port ->
             val first = pairPort != port
             pairPort = port
+            lastPairPort = port
             if (first) {
                 postPair(
                     "Eşleme kodu bulundu",
@@ -227,7 +230,7 @@ class CoreService : Service() {
                     true, true
                 )
             }
-        }, { pairPort = -1 })
+        }, { /* Hizmet kaybı geçici olabilir (kabuk açılınca, ağ dalgalanınca); son bilinen port korunur. */ })
         pairFinder = f
         f.start()
         postPair(
@@ -240,38 +243,70 @@ class CoreService : Service() {
     fun cancelPairing() {
         stopFinder()
         pairPort = -1
+        lastPairPort = -1
         try { nm.cancel(NID_PAIR) } catch (e: Exception) { }
         Hub.status = ""
         Hub.changed()
     }
 
+    /** Eşleme penceresinin portunu o anda arar (NSD). Bulamazsa -1. */
+    private fun findPairPort(timeoutMs: Long): Int {
+        val latch = CountDownLatch(1)
+        var found = -1
+        val f = NsdFinder(this, "_adb-tls-pairing._tcp", { _, port -> found = port; latch.countDown() })
+        f.start()
+        try { latch.await(timeoutMs, TimeUnit.MILLISECONDS) } catch (e: InterruptedException) { }
+        f.stop()
+        return found
+    }
+
+    private fun tryPair(port: Int, code: String): Throwable? {
+        return try {
+            val m = AdbConn.get(this)
+            val r: Any? = m.pair("127.0.0.1", port, code)
+            if (r == false) IllegalStateException("Eşleme reddedildi") else null
+        } catch (t: Throwable) {
+            t
+        }
+    }
+
     fun onPairCode(code: String) {
         work.execute {
-            val port = pairPort
             if (code.length < 6) {
                 postPair("Kod geçersiz", "6 haneli eşleme kodunu yaz.", true)
                 return@execute
             }
+            var port = pairPort
+            if (port <= 0) port = lastPairPort
+            if (port <= 0) {
+                // Bildirim kodu yazılırken pencerenin bulunduğu henüz bilinmiyor: şimdi ara.
+                postPair("Eşleme penceresi aranıyor…", "Pencereyi açık tut, birkaç saniye sürebilir.", false)
+                port = findPairPort(8000)
+            }
             if (port <= 0) {
                 postPair(
                     "Eşleme penceresi bulunamadı",
-                    "Kablosuz hata ayıklamada \"Eşleme koduyla cihazı eşle\"ye dokun ve pencereyi açık tut.", true
+                    "Kablosuz hata ayıklamada \"Eşleme koduyla cihazı eşle\" penceresinin AÇIK olduğundan emin ol ve kodu tekrar yaz.", true, true
                 )
                 return@execute
             }
             postPair("ClickLab eşleniyor…", "", false)
             Hub.status = "ClickLab eşleniyor…"
             Hub.changed()
-            try {
-                val m = AdbConn.get(this)
-                val r: Any? = m.pair("127.0.0.1", port, code)
-                if (r == false) throw IllegalStateException("Eşleme reddedildi")
+            var err = tryPair(port, code)
+            if (err != null) {
+                // Port eskimiş olabilir (pencere kapanıp yeniden açıldıysa port değişir): yeniden bul ve bir kez daha dene.
+                val fresh = findPairPort(3500)
+                if (fresh > 0 && fresh != port) err = tryPair(fresh, code)
+            }
+            if (err == null) {
                 store.setPaired(true)
                 stopFinder()
                 postPair("Eşlendi", "ClickLab başlatılıyor…", false)
                 activate(false)
-            } catch (t: Throwable) {
-                postPair("Eşleme başarısız", "Kodu kontrol edip tekrar dene. Pencerenin açık kaldığından emin ol.", true)
+            } else {
+                pairPort = -1
+                postPair("Eşleme başarısız", "Kodu kontrol et; pencere açıkken yeni görünen kodu yaz. Gerekirse pencereyi kapatıp yeniden aç.", true, true)
                 Hub.status = "Eşleme başarısız"
                 Hub.changed()
             }
