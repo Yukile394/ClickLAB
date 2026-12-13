@@ -235,7 +235,7 @@ class CoreService : Service() {
         f.start()
         postPair(
             "Eşleme kodu bekleniyor",
-            "Kablosuz hata ayıklama ekranında eşleme kodu seçeneğine dokun ve açılan pencereyi kapatma.",
+            "Eşleme kodu penceresini aç ve kapatma. Kodu bu kutuya yaz; port otomatik bulunamazsa yanına yaz: 988027 38029",
             true
         )
     }
@@ -270,44 +270,123 @@ class CoreService : Service() {
         }
     }
 
-    fun onPairCode(code: String) {
+    /** Eşlemeyi en fazla ms kadar bekleyerek dener; takılırsa zaman aşımı hatası döner. */
+    private fun tryPairTimeout(port: Int, code: String, ms: Long = 7000L): Throwable? {
+        val ft = java.util.concurrent.FutureTask<Throwable?>(java.util.concurrent.Callable { tryPair(port, code) })
+        val th = Thread(ft, "clicklab-pair")
+        th.isDaemon = true
+        th.start()
+        return try {
+            ft.get(ms, TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            th.interrupt()
+            java.util.concurrent.TimeoutException("zaman aşımı")
+        } catch (e: Throwable) {
+            e
+        }
+    }
+
+    /** "988027", "988027:38029", "988027 38029" ya da "38029 988027" biçimlerini ayırır. Port yoksa -1. */
+    private fun parseCodePort(raw: String): Pair<String, Int> {
+        val nums = Regex("\\d+").findAll(raw).map { it.value }.toList()
+        val code = nums.firstOrNull { it.length == 6 } ?: ""
+        val port = nums.firstOrNull { it.length in 4..5 && (it.toIntOrNull() ?: 0) in 1024..65535 }?.toInt() ?: -1
+        return Pair(code, port)
+    }
+
+    /**
+     * Mdns ile bulunamazsa son çare: yerel makinede 30000-65535 arası dinleyen portları tarar
+     * (kablosuz hata ayıklamanın bağlantı ve eşleme portları burada görünür).
+     */
+    private fun scanLoopbackPorts(): List<Int> {
+        val open = CopyOnWriteArrayList<Int>()
+        val ex = Executors.newFixedThreadPool(128)
+        val tasks = ArrayList<java.util.concurrent.Callable<Unit>>()
+        for (p in 30000..65535) {
+            if (p == ServerClient.PORT) continue
+            tasks.add(java.util.concurrent.Callable {
+                try {
+                    java.net.Socket().use { s ->
+                        s.connect(java.net.InetSocketAddress("127.0.0.1", p), 250)
+                        open.add(p)
+                    }
+                } catch (e: Exception) { }
+                Unit
+            })
+        }
+        try { ex.invokeAll(tasks, 10, TimeUnit.SECONDS) } catch (e: Exception) { }
+        ex.shutdownNow()
+        return open.sorted()
+    }
+
+    fun onPairCode(raw: String) {
         work.execute {
-            if (code.length < 6) {
-                postPair("Kod geçersiz", "6 haneli eşleme kodunu yaz.", true)
+            val (code, manualPort) = parseCodePort(raw)
+            if (code.length != 6) {
+                postPair("Kod geçersiz", "6 haneli eşleme kodunu yaz. İstersen yanına port da yaz: 988027 38029", true, true)
+                Hub.status = "Kod geçersiz"
+                Hub.changed()
                 return@execute
             }
-            var port = pairPort
-            if (port <= 0) port = lastPairPort
-            if (port <= 0) {
-                // Bildirim kodu yazılırken pencerenin bulunduğu henüz bilinmiyor: şimdi ara.
+            val tried = LinkedHashSet<Int>()
+            var candidates = ArrayList<Int>()
+            if (manualPort > 0) candidates.add(manualPort)
+            else if (pairPort > 0) candidates.add(pairPort)
+            else if (lastPairPort > 0) candidates.add(lastPairPort)
+            if (candidates.isEmpty()) {
+                Hub.status = "Eşleme penceresi aranıyor…"
+                Hub.changed()
                 postPair("Eşleme penceresi aranıyor…", "Pencereyi açık tut, birkaç saniye sürebilir.", false)
-                port = findPairPort(8000)
+                val p = findPairPort(3000)
+                if (p > 0) candidates.add(p)
             }
-            if (port <= 0) {
+            if (candidates.isEmpty()) {
+                postPair("Eşleme penceresi taranıyor…", "Port otomatik bulunamadı, telefon taranıyor.", false)
+                candidates.addAll(scanLoopbackPorts())
+            }
+            if (candidates.isEmpty()) {
                 postPair(
                     "Eşleme penceresi bulunamadı",
-                    "Kablosuz hata ayıklamada \"Eşleme koduyla cihazı eşle\" penceresinin AÇIK olduğundan emin ol ve kodu tekrar yaz.", true, true
+                    "\"Eşleme koduyla cihazı eşle\" penceresi AÇIK olmalı. Kodun yanına pencerede yazan portu da yaz: 988027 38029", true, true
                 )
+                Hub.status = "Eşleme penceresi bulunamadı"
+                Hub.changed()
                 return@execute
             }
             postPair("ClickLab eşleniyor…", "", false)
             Hub.status = "ClickLab eşleniyor…"
             Hub.changed()
-            var err = tryPair(port, code)
-            if (err != null) {
-                // Port eskimiş olabilir (pencere kapanıp yeniden açıldıysa port değişir): yeniden bul ve bir kez daha dene.
-                val fresh = findPairPort(3500)
-                if (fresh > 0 && fresh != port) err = tryPair(fresh, code)
+            var ok = -1
+            var lastErr: Throwable? = null
+            var round = 0
+            while (ok < 0 && round < 2) {
+                for (p in candidates) {
+                    if (!tried.add(p)) continue
+                    val e = tryPairTimeout(p, code)
+                    if (e == null) { ok = p; break } else lastErr = e
+                }
+                if (ok >= 0 || manualPort > 0) break
+                // Bilinen port işe yaramadıysa (eskimiş olabilir) bir kez de telefonu tarayıp yeni portları dene.
+                round++
+                candidates = ArrayList(scanLoopbackPorts().filter { it !in tried })
+                if (candidates.isEmpty()) break
             }
-            if (err == null) {
+            if (ok >= 0) {
                 store.setPaired(true)
                 stopFinder()
                 postPair("Eşlendi", "ClickLab başlatılıyor…", false)
+                Hub.status = "Eşlendi"
+                Hub.changed()
                 activate(false)
             } else {
                 pairPort = -1
-                postPair("Eşleme başarısız", "Kodu kontrol et; pencere açıkken yeni görünen kodu yaz. Gerekirse pencereyi kapatıp yeniden aç.", true, true)
-                Hub.status = "Eşleme başarısız"
+                val why = tidy(lastErr?.let { (it.message ?: it.javaClass.simpleName) } ?: "")
+                postPair(
+                    "Eşleme başarısız",
+                    "Pencerede şu an görünen kodu yaz (kod değiştiyse yenisini). Port yanlışsa 988027 38029 gibi yaz. ${if (why.isNotEmpty()) "($why)" else ""}",
+                    true, true
+                )
+                Hub.status = "Eşleme başarısız" + if (why.isNotEmpty()) ": $why" else ""
                 Hub.changed()
             }
         }

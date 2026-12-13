@@ -697,6 +697,28 @@ class MainActivity : Activity() {
         )
     }
 
+    private var pairCodeText = ""
+    private var pairPortText = ""
+
+    private fun numField(hint: String, initial: String, maxLen: Int, onChange: (String) -> Unit): EditText {
+        val et = EditText(this)
+        et.hint = hint
+        et.setHintTextColor(Pal.DIM)
+        et.setTextColor(Pal.TEXT)
+        et.setSingleLine(true)
+        et.inputType = InputType.TYPE_CLASS_NUMBER
+        et.filters = arrayOf(android.text.InputFilter.LengthFilter(maxLen))
+        et.background = chamfer(Color.argb(235, 42, 26, 71), Pal.LINE, 8, 2f)
+        et.setPadding(dp(14), dp(10), dp(14), dp(10))
+        et.setText(initial)
+        et.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { onChange(s?.toString() ?: "") }
+        })
+        return et
+    }
+
     private fun activateView(): View {
         val col = vbox()
         val top = hbox()
@@ -756,7 +778,32 @@ class MainActivity : Activity() {
             }
             val b = CButton(this, s.btn, true, 16f)
             b.setOnClickListener { s.action() }
-            card.addView(b, lp(wrap, dp(52), 0f, 0, 18, 0, 0))
+            if (!tabShizuku && current == 2) {
+                // Bildirimdeki kutu çalışmazsa kod ve portu doğrudan buraya yaz.
+                val row = hbox()
+                val codeEt = numField("Eşleme kodu", pairCodeText, 6) { pairCodeText = it }
+                val portEt = numField("Port (ör. 38029)", pairPortText, 5) { pairPortText = it }
+                row.addView(codeEt, LinearLayout.LayoutParams(0, wrap, 1f).apply { rightMargin = dp(10) })
+                row.addView(portEt, LinearLayout.LayoutParams(0, wrap, 1f))
+                card.addView(row, lp(match, wrap, 0f, 0, 12, 0, 0))
+                card.addView(
+                    tv("Eşleme penceresinde \"IP adresi ve Bağlantı noktası\" yazar (örn. 192.168.1.38:38029). İki noktadan sonraki sayı port'tur. Boş bırakırsan ClickLab kendi arar.", 12f, Pal.GRAY),
+                    lp(match, wrap, 0f, 0, 6, 0, 0)
+                )
+                val send = CButton(this, "Kodu gönder", false, 14f)
+                send.setOnClickListener {
+                    val svc = CoreService.instance
+                    if (svc == null) { toast("Önce \"Eşle\"ye dokun."); return@setOnClickListener }
+                    svc.onPairCode("$pairCodeText $pairPortText")
+                    toast("Eşleme deneniyor…")
+                }
+                val rowBtn = hbox()
+                rowBtn.addView(b, lp(wrap, dp(52), 0f, 0, 0, 10, 0))
+                rowBtn.addView(send, lp(wrap, dp(52)))
+                card.addView(rowBtn, lp(wrap, wrap, 0f, 0, 14, 0, 0))
+            } else {
+                card.addView(b, lp(wrap, dp(52), 0f, 0, 18, 0, 0))
+            }
         }
         body.addView(card, LinearLayout.LayoutParams(0, match, 1.2f))
         col.addView(body, lp(match, 0, 1f, 0, 14, 0, 0))
