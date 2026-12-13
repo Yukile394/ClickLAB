@@ -99,17 +99,8 @@ class NsdFinder(
 
     private fun isLocal(a: InetAddress): Boolean {
         if (a.isLoopbackAddress || a.isAnyLocalAddress) return true
-        val want = (a.hostAddress ?: return false).substringBefore('%')
         return try {
-            val en = NetworkInterface.getNetworkInterfaces()
-            var ok = false
-            while (en != null && en.hasMoreElements() && !ok) {
-                val ips = en.nextElement().inetAddresses
-                while (ips.hasMoreElements()) {
-                    if ((ips.nextElement().hostAddress ?: "").substringBefore('%') == want) { ok = true; break }
-                }
-            }
-            ok
+            NetworkInterface.getByInetAddress(a) != null
         } catch (e: Exception) {
             false
         }
